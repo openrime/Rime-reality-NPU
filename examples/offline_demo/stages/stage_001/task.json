@@ -1,0 +1,71 @@
+{
+  "passed": true,
+  "scope": "S5 generic compiler task artifact (zero model specialization)",
+  "source_frontend": "onnx",
+  "target": "cross-x",
+  "hw_profile": "opennpu_v1",
+  "numeric_contract": "opennpu.bf16-matmul-fp32-kstripe8.v1",
+  "table": 24512,
+  "task_tag": 17921,
+  "pages": 1,
+  "records": 4,
+  "program_bytes": 256,
+  "microloop_enabled": false,
+  "relocations": 4,
+  "image_bytes": 270448,
+  "image_sha256": "55df90bd7abc0f87534e1046116853cf9da79e7552b46ad4a196dca16b82effd",
+  "output": 266304,
+  "output_bytes": 4096,
+  "output_dtype": "fp32",
+  "logical_output_shape": [
+    16,
+    64
+  ],
+  "physical_output_shape": [
+    16,
+    64
+  ],
+  "expected_sha256": "8867251edcaea048f33891d23ac0c4aee8e94bc0e1d4f8fa9547a03ba059d124",
+  "signed_shell_hz": 139986007,
+  "inputs": [
+    {
+      "name": "slot_2",
+      "address": 262144,
+      "addresses": [
+        262144
+      ],
+      "bytes": 4096,
+      "rows": 16,
+      "row_bytes": 256,
+      "pitch": 256,
+      "dtype": "fp32",
+      "logical_dtype": "fp32",
+      "logical_shape": [
+        16,
+        64
+      ],
+      "physical_shape": [
+        16,
+        64
+      ],
+      "slots": [
+        {
+          "canonical_name": "slot_2",
+          "dtype": "fp32",
+          "address": 262144,
+          "addresses": [
+            262144
+          ],
+          "bytes": 4096,
+          "rows": 16,
+          "row_bytes": 256,
+          "pitch": 256,
+          "physical_shape": [
+            16,
+            64
+          ]
+        }
+      ]
+    }
+  ]
+}

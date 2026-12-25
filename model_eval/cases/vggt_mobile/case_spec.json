@@ -1,0 +1,28 @@
+{
+  "case_id": "vggt_mobile",
+  "title": "VGGT-Mobile (384p, 1/4-View) Alternating Global Attention & <=10% Native BF16 3D DPT Head Evaluation",
+  "model_family": "VGGT-Mobile",
+  "recipes": [
+    "vggt_mobile"
+  ],
+  "priority": "Core Architectural Hard Target",
+  "category": "Multi_View_3D_Geometry_Transformer",
+  "input_resolution": [
+    4,
+    3,
+    384,
+    384
+  ],
+  "total_gmacs": 35.0,
+  "precision_mix": {
+    "int8": 0.7,
+    "w8a16": 0.2,
+    "bf16": 0.1
+  },
+  "pass_thresholds": {
+    "max_bf16_gmac_share": 0.1,
+    "min_pointmap_bf16_cosine": 0.9999,
+    "min_n12_1view_fps": 12.0,
+    "min_n12_4view_groups_per_s": 3.0
+  }
+}

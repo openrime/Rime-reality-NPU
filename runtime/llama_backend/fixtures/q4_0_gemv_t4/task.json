@@ -1,0 +1,30 @@
+{
+  "passed": true,
+  "scope": "Synthetic W4-g32 fixture",
+  "source_frontend": "torch.export",
+  "target": "opennpu",
+  "hw_profile": "zcu102",
+  "numeric_contract": "bf16-matmul-fp32-kstripe8.v1",
+  "table": 24512,
+  "task_tag": 17921,
+  "pages": 1,
+  "records": 4,
+  "microloop_enabled": true,
+  "relocations": 4,
+  "image_bytes": 344064,
+  "image_sha256": "15e8513a538615f0ae447a7c666c2f81df0e15e3a33a2a286b950bfe2d0e4ba0",
+  "output": 339968,
+  "output_bytes": 4096,
+  "output_dtype": "fp32",
+  "logical_output_shape": [
+    4,
+    256
+  ],
+  "physical_output_shape": [
+    4,
+    256
+  ],
+  "expected_sha256": "dc924f8e0ada5f88a5f2bdce561d7d04563d18b4acf634427666a0dd39c63aa9",
+  "signed_shell_hz": 99990005,
+  "program_bytes": 144
+}

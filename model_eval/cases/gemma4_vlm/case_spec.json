@@ -1,0 +1,28 @@
+{
+  "case_id": "gemma4_vlm",
+  "title": "Gemma-4B Multimodal Family (Gemma 4 E2B PLE & 4B Dense VLM) Async OP17 PLE & Core 1 Power-Gating Evaluation",
+  "model_family": "Gemma-4B Multimodal VLM",
+  "recipes": [
+    "gemma4_e2b_w4",
+    "gemma_4b_w4"
+  ],
+  "priority": "Low (New Multimodal Target)",
+  "category": "On_Device_Multimodal_VLM",
+  "input_resolution": [
+    1,
+    512,
+    2048
+  ],
+  "total_gmacs": 2.3,
+  "precision_mix": {
+    "int8": 1.0,
+    "w8a16": 0.0,
+    "bf16": 0.0
+  },
+  "pass_thresholds": {
+    "min_w4g32_top1_agreement": 0.94,
+    "max_w4g32_kl_divergence": 0.02,
+    "min_e2b_decode_tok_per_s": 17.0,
+    "min_4b_dense_decode_tok_per_s": 11.0
+  }
+}

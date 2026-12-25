@@ -1,0 +1,16 @@
+Rime-reality-NPU (RR-NPU)
+Repository: https://github.com/openrime/Rime-reality-NPU.git
+Copyright 2026 Rime-reality-NPU (RR-NPU) & OpenRime Contributors, VIPLAB (Fudan University) & StarSilicon
+
+Derived from OpenNPU v1.1.0 (https://github.com/openasic-org/OpenNPU), jointly developed
+by VIPLAB (Fudan University) and StarSilicon.
+
+All RTL hardware sources (`rtl/`), 12nm/6nm ASIC implementation flows (`asic/`), compiler
+toolchain (`python/opennpu/`), on-chip RV32IMC scheduler firmware (`runtime/firmware/`),
+C11/C++17 user-mode runtime (`runtime/`), documentation, and benchmark tools in this
+repository are licensed 100% under the Apache License, Version 2.0 (see LICENSE).
+Zero GPL/AGPL code is included in this repository.
+
+Prebuilt model weights distributed separately through GitHub Releases or
+Hugging Face Hub remain governed by their respective upstream licenses; see
+`docs/third_party_licenses.md`.

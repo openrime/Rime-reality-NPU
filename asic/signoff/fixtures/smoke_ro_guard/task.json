@@ -1,0 +1,31 @@
+{
+  "passed": true,
+  "scope": "OpenNPU segment MMU smoke test",
+  "source_frontend": "torch.export",
+  "target": "opennpu",
+  "hw_profile": "opennpu-v1",
+  "numeric_contract": "bf16-matmul-fp32-kstripe8.v1",
+  "table": 24512,
+  "task_tag": 17921,
+  "pages": 1,
+  "records": 18,
+  "microloop_enabled": true,
+  "relocations": 12,
+  "image_bytes": 329776,
+  "image_sha256": "3ced2accd848e4be1b192a6d10c92f37b3e84d6aabad7adf9e3ecc561b39b5bb",
+  "output": 295040,
+  "output_bytes": 32768,
+  "output_dtype": "fp32",
+  "logical_output_shape": [
+    1024,
+    8
+  ],
+  "physical_output_shape": [
+    1024,
+    8
+  ],
+  "expected_sha256": "6c03e941449ed0d702e46947fcfc5ce361f3f1ed16fa2063e5e8165bf355625f",
+  "signed_shell_hz": 99990005,
+  "requires_vpu_profile": "opennpu-v1",
+  "program_bytes": 752
+}

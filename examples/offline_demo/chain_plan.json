@@ -1,0 +1,35 @@
+{
+  "stages": [
+    {
+      "stage_id": "stage_000",
+      "image_path": "stages/stage_000/image.bin",
+      "task_json": "stages/stage_000/task.json",
+      "expected_task_sha256": "a05603d007416fce6924f5061010eec0ed62a333c98c42e305fe6b810c585191",
+      "expected_image_sha256": "2ae2b28f8c1745f8897848a29ca43e1f36f9e8f424700f781e08ecd5ecdbf23a"
+    },
+    {
+      "stage_id": "stage_001",
+      "image_path": "stages/stage_001/image.bin",
+      "task_json": "stages/stage_001/task.json",
+      "expected_task_sha256": "61227344a9706394bb0de98298b7d7095ee55ee5f11e6ab823f7535f80d92d7d",
+      "expected_image_sha256": "55df90bd7abc0f87534e1046116853cf9da79e7552b46ad4a196dca16b82effd"
+    }
+  ],
+  "steps": [
+    {
+      "stage_id": "stage_000",
+      "patches": []
+    },
+    {
+      "stage_id": "stage_001",
+      "patches": [
+        {
+          "offset": 262144,
+          "bytes": 4096,
+          "from_stage": "stage_000",
+          "from_offset": 0
+        }
+      ]
+    }
+  ]
+}

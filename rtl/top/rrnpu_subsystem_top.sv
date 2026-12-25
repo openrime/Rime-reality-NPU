@@ -1,0 +1,192 @@
+`ifndef RRNPU_SUBSYSTEM_TOP_SV
+`define RRNPU_SUBSYSTEM_TOP_SV
+`timescale 1ns/1ps
+
+// =============================================================================
+// Rime-reality-NPU (`RR-NPU`) SoC Integration Delivery Top-Level Wrapper
+//   - Scheme-A Dual-Track Architecture:
+//       * Exposes the canonical `rrnpu_subsystem_top` IP module name for SoC
+//         top-level netlist integration, synthesis (`RRNPU_DESIGN_TOP=rrnpu_subsystem_top`),
+//         and third-party ASIC IP delivery.
+//       * Wraps `opennpu_subsystem_top` 1:1 with zero gate/latency overhead,
+//         preserving 100% OpenNPU 64-byte Wire-ABI (`0x4E315047`) toolchain
+//         compatibility and upstream RTL traceability.
+// =============================================================================
+module rrnpu_subsystem_top #(
+    parameter int NUM_CORES         = 2,
+    parameter int CLUSTERS_PER_CORE = 4,       // 4 x 256 = 1024 MAC / Core
+    parameter int VPU_SLICES        = 4,       // 4 x 8 = 32 VPU lanes / Core
+    parameter int L1_BYTES_PER_CORE = 1048576, // 1 MB Private L1 / Core
+    parameter int L2_SHARED_BYTES   = 4194304, // 4 MB Central Shared L2 (configurable 3M/4M/8M)
+    parameter int AXI_DATA_W        = 256,     // Standard 128 or 256-bit SoC AXI4 Master
+    parameter int PA_W              = 40       // 16 GiB Physical Address Space
+) (
+    // Unified Single Clock & Async Reset + DFT Hooks
+    input  wire                    clk,
+    input  wire                    async_rst_n,
+    input  wire                    dft_scan_mode,
+    input  wire                    dft_scan_en,
+    input  wire                    dft_scan_rst_n,
+    // UPF Power Switch Handshake for PD_CORE1 (Core 1 Power-Gating Domain)
+    input  wire                    core1_pwr_switch_ack,
+    output wire                    core1_pwr_switch_on,
+    output wire                    core1_iso_clamp_en,
+    // Host SoC AXI4-Lite Control Interface (4 KiB Window: Core0/1 CSRs + Seg-MMU + Doorbell)
+    input  wire [11:0]             s_axi_awaddr,
+    input  wire [2:0]              s_axi_awprot,
+    input  wire                    s_axi_awvalid,
+    output wire                    s_axi_awready,
+    input  wire [31:0]             s_axi_wdata,
+    input  wire [3:0]              s_axi_wstrb,
+    input  wire                    s_axi_wvalid,
+    output wire                    s_axi_wready,
+    output wire [1:0]              s_axi_bresp,
+    output wire                    s_axi_bvalid,
+    input  wire                    s_axi_bready,
+    input  wire [11:0]             s_axi_araddr,
+    input  wire [2:0]              s_axi_arprot,
+    input  wire                    s_axi_arvalid,
+    output wire                    s_axi_arready,
+    output wire [31:0]             s_axi_rdata,
+    output wire [1:0]              s_axi_rresp,
+    output wire                    s_axi_rvalid,
+    input  wire                    s_axi_rready,
+    // Hardware Command Queue + Zero-Syscall User-Mode SQ/CQ Doorbell & Camera ISP Direct Trigger
+    input  wire                    cmdq_push_valid,
+    output wire                    cmdq_push_ready,
+    input  wire [127:0]            cmdq_push_desc,
+    input  wire                    cmdq_enable,
+    input  wire                    umq_sqe_valid       = 1'b0,
+    output wire                    umq_sqe_ready,
+    input  wire [511:0]            umq_sqe_data        = 512'd0,
+    input  wire                    isp_frame_trig      = 1'b0,
+    input  wire [511:0]            isp_preset_sqe      = 512'd0,
+    output wire                    umq_cqe_valid,
+    input  wire                    umq_cqe_ready       = 1'b1,
+    output wire [255:0]            umq_cqe_data,
+    // Runtime Precision & Geometry Policy Controls
+    input  wire [1:0]              cfg_core_geom_mode,
+    input  wire [1:0]              cfg_prec_mode,
+    // Unified SoC 128/256-bit AXI4 Master Interface (LPDDR4X / LPDDR5 >= 32 GB/s)
+    output wire [PA_W-1:0]         m_axi_araddr,
+    output wire [7:0]              m_axi_arlen,
+    output wire [2:0]              m_axi_arsize,
+    output wire [1:0]              m_axi_arburst,
+    output wire [3:0]              m_axi_arid,
+    output wire                    m_axi_arvalid,
+    input  wire                    m_axi_arready,
+    input  wire [AXI_DATA_W-1:0]   m_axi_rdata,
+    input  wire [1:0]              m_axi_rresp,
+    input  wire                    m_axi_rlast,
+    input  wire                    m_axi_rvalid,
+    output wire                    m_axi_rready,
+    output wire [PA_W-1:0]         m_axi_awaddr,
+    output wire [7:0]              m_axi_awlen,
+    output wire [2:0]              m_axi_awsize,
+    output wire [1:0]              m_axi_awburst,
+    output wire [3:0]              m_axi_awid,
+    output wire                    m_axi_awvalid,
+    input  wire                    m_axi_awready,
+    output wire [AXI_DATA_W-1:0]   m_axi_wdata,
+    output wire [AXI_DATA_W/8-1:0] m_axi_wstrb,
+    output wire                    m_axi_wlast,
+    output wire                    m_axi_wvalid,
+    input  wire                    m_axi_wready,
+    input  wire [1:0]              m_axi_bresp,
+    input  wire                    m_axi_bvalid,
+    output wire                    m_axi_bready,
+    // MBIST & Redundancy Repair Interface (6 MB Total L1 + L2 + 32 KB RV32 TCM Foundry SRAM)
+    input  wire                    mbist_en,
+    input  wire                    mbist_we,
+    input  wire [21:0]             mbist_addr,
+    input  wire [255:0]            mbist_wdata,
+    input  wire [7:0]              repair_fuse_cfg,
+    // Interrupt Output to Host SoC GIC / PLIC
+    output wire                    npu_irq
+);
+    opennpu_subsystem_top #(
+        .NUM_CORES         (NUM_CORES),
+        .CLUSTERS_PER_CORE (CLUSTERS_PER_CORE),
+        .VPU_SLICES        (VPU_SLICES),
+        .L1_BYTES_PER_CORE (L1_BYTES_PER_CORE),
+        .L2_SHARED_BYTES   (L2_SHARED_BYTES),
+        .AXI_DATA_W        (AXI_DATA_W),
+        .PA_W              (PA_W)
+    ) u_opennpu_subsystem_core (
+        .clk                  (clk),
+        .async_rst_n          (async_rst_n),
+        .dft_scan_mode        (dft_scan_mode),
+        .dft_scan_en          (dft_scan_en),
+        .dft_scan_rst_n       (dft_scan_rst_n),
+        .core1_pwr_switch_ack (core1_pwr_switch_ack),
+        .core1_pwr_switch_on  (core1_pwr_switch_on),
+        .core1_iso_clamp_en   (core1_iso_clamp_en),
+        .s_axi_awaddr         (s_axi_awaddr),
+        .s_axi_awprot         (s_axi_awprot),
+        .s_axi_awvalid        (s_axi_awvalid),
+        .s_axi_awready        (s_axi_awready),
+        .s_axi_wdata          (s_axi_wdata),
+        .s_axi_wstrb          (s_axi_wstrb),
+        .s_axi_wvalid         (s_axi_wvalid),
+        .s_axi_wready         (s_axi_wready),
+        .s_axi_bresp          (s_axi_bresp),
+        .s_axi_bvalid         (s_axi_bvalid),
+        .s_axi_bready         (s_axi_bready),
+        .s_axi_araddr         (s_axi_araddr),
+        .s_axi_arprot         (s_axi_arprot),
+        .s_axi_arvalid        (s_axi_arvalid),
+        .s_axi_arready        (s_axi_arready),
+        .s_axi_rdata          (s_axi_rdata),
+        .s_axi_rresp          (s_axi_rresp),
+        .s_axi_rvalid         (s_axi_rvalid),
+        .s_axi_rready         (s_axi_rready),
+        .cmdq_push_valid      (cmdq_push_valid),
+        .cmdq_push_ready      (cmdq_push_ready),
+        .cmdq_push_desc       (cmdq_push_desc),
+        .cmdq_enable          (cmdq_enable),
+        .umq_sqe_valid        (umq_sqe_valid),
+        .umq_sqe_ready        (umq_sqe_ready),
+        .umq_sqe_data         (umq_sqe_data),
+        .isp_frame_trig       (isp_frame_trig),
+        .isp_preset_sqe       (isp_preset_sqe),
+        .umq_cqe_valid        (umq_cqe_valid),
+        .umq_cqe_ready        (umq_cqe_ready),
+        .umq_cqe_data         (umq_cqe_data),
+        .cfg_core_geom_mode   (cfg_core_geom_mode),
+        .cfg_prec_mode        (cfg_prec_mode),
+        .m_axi_araddr         (m_axi_araddr),
+        .m_axi_arlen          (m_axi_arlen),
+        .m_axi_arsize         (m_axi_arsize),
+        .m_axi_arburst        (m_axi_arburst),
+        .m_axi_arid           (m_axi_arid),
+        .m_axi_arvalid        (m_axi_arvalid),
+        .m_axi_arready        (m_axi_arready),
+        .m_axi_rdata          (m_axi_rdata),
+        .m_axi_rresp          (m_axi_rresp),
+        .m_axi_rlast          (m_axi_rlast),
+        .m_axi_rvalid         (m_axi_rvalid),
+        .m_axi_rready         (m_axi_rready),
+        .m_axi_awaddr         (m_axi_awaddr),
+        .m_axi_awlen          (m_axi_awlen),
+        .m_axi_awsize         (m_axi_awsize),
+        .m_axi_awburst        (m_axi_awburst),
+        .m_axi_awid           (m_axi_awid),
+        .m_axi_awvalid        (m_axi_awvalid),
+        .m_axi_awready        (m_axi_awready),
+        .m_axi_wdata          (m_axi_wdata),
+        .m_axi_wstrb          (m_axi_wstrb),
+        .m_axi_wlast          (m_axi_wlast),
+        .m_axi_wvalid         (m_axi_wvalid),
+        .m_axi_wready         (m_axi_wready),
+        .m_axi_bresp          (m_axi_bresp),
+        .m_axi_bvalid         (m_axi_bvalid),
+        .m_axi_bready         (m_axi_bready),
+        .mbist_en             (mbist_en),
+        .mbist_we             (mbist_we),
+        .mbist_addr           (mbist_addr),
+        .mbist_wdata          (mbist_wdata),
+        .repair_fuse_cfg      (repair_fuse_cfg),
+        .npu_irq              (npu_irq)
+    );
+endmodule
+`endif

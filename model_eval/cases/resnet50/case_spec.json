@@ -1,0 +1,27 @@
+{
+  "case_id": "resnet50",
+  "title": "ResNet-50 (224x224) Dense INT8 CNN Baseline & 1-to-2 Hardware Weight Multicast Evaluation",
+  "model_family": "ResNet-50",
+  "recipes": [
+    "resnet50"
+  ],
+  "priority": "High (Baseline)",
+  "category": "2D_CNN_Backbone",
+  "input_resolution": [
+    1,
+    3,
+    224,
+    224
+  ],
+  "total_gmacs": 4.1,
+  "precision_mix": {
+    "int8": 1.0,
+    "w8a16": 0.0,
+    "bf16": 0.0
+  },
+  "pass_thresholds": {
+    "min_cosine": 0.995,
+    "min_n12_fps": 200.0,
+    "min_n6_fps": 285.0
+  }
+}

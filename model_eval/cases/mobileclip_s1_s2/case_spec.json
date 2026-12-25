@@ -1,0 +1,28 @@
+{
+  "case_id": "mobileclip_s1_s2",
+  "title": "MobileCLIP-S1 / S2 (256x256) Multi-Branch Reparameterization Folding & 16x64 Narrow-Channel Evaluation",
+  "model_family": "MobileCLIP",
+  "recipes": [
+    "mobileclip_s1",
+    "mobileclip_s2"
+  ],
+  "priority": "High",
+  "category": "Contrastive_Vision_Language_Backbone",
+  "input_resolution": [
+    1,
+    3,
+    256,
+    256
+  ],
+  "total_gmacs": 3.8,
+  "precision_mix": {
+    "int8": 0.85,
+    "w8a16": 0.15,
+    "bf16": 0.0
+  },
+  "pass_thresholds": {
+    "max_reparam_fold_abs_err": 0.0001,
+    "min_embedding_cosine": 0.995,
+    "min_n12_s1_fps": 165.0
+  }
+}

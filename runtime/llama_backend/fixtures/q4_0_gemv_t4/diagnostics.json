@@ -1,0 +1,20 @@
+{
+  "passed": true,
+  "source_frontend": "torch.export",
+  "dwconv_mode": "comp",
+  "rmsnorm_profile": "fast",
+  "weight_quant": "w4_g32",
+  "emit_microloop": true,
+  "host_cpu_fallback_used": false,
+  "fusions": [],
+  "paddings": [],
+  "gaps": [],
+  "weight_policy": "resident",
+  "peak_x_bytes": 8192,
+  "tile_rows": 0,
+  "padded_rows": 0,
+  "target": "opennpu",
+  "hw_profile": "zcu102",
+  "numeric_contract": "bf16-matmul-fp32-kstripe8.v1",
+  "precision": "bf16"
+}

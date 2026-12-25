@@ -1,0 +1,65 @@
+# =============================================================================
+# IEEE 1801 UPF 2.1 Multi-Domain Power Intent for Rime-reality-NPU (`2 x 1024` MAC)
+#   - PD_TOP   : Always-On (Core 0, Shared 4 MB L2, Multicast XBAR, AXI4 DMA,
+#                2D GridSample, Hardware Command Queue, Power Controller)
+#   - PD_CORE1 : Switchable Power-Gated Domain (`g_core1_pg_domain.u_npu_core1_pg`)
+#                collapsed during bandwidth-bound Batch=1 LLM/VLM Decode
+#                (Gemma-1.5B, Gemma 4 E2B, Gemma-4B) to eliminate Core 1 leakage!
+# =============================================================================
+upf_version 2.1
+set_design_top opennpu_subsystem_top
+
+# 1. Power Domains
+create_power_domain PD_TOP -include_scope
+create_power_domain PD_CORE1 -elements {g_core1_pg_domain/u_npu_core1_pg}
+
+# 2. Supply Ports & Nets
+create_supply_port VDD_AON -domain PD_TOP
+create_supply_port VSS     -domain PD_TOP
+
+create_supply_net VDD_AON     -domain PD_TOP
+create_supply_net VSS         -domain PD_TOP
+create_supply_net VDD_AON     -domain PD_CORE1 -reuse
+create_supply_net VSS         -domain PD_CORE1 -reuse
+create_supply_net VDD_CORE1_V -domain PD_CORE1
+
+connect_supply_net VDD_AON -ports {VDD_AON}
+connect_supply_net VSS     -ports {VSS}
+
+set_domain_supply_net PD_TOP   -primary_power_net VDD_AON     -primary_ground_net VSS
+set_domain_supply_net PD_CORE1 -primary_power_net VDD_CORE1_V -primary_ground_net VSS
+
+# 3. Header Power Switch for Core 1 (Driven by opennpu_core_pg_ctrl)
+create_power_switch SW_CORE1_HDR \
+    -domain PD_CORE1 \
+    -input_supply_port  {vin  VDD_AON} \
+    -output_supply_port {vout VDD_CORE1_V} \
+    -control_port       {ctrl core1_pwr_switch_on} \
+    -ack_port           {ack  core1_pwr_switch_ack {ctrl}} \
+    -on_state           {ON_ST  vin {ctrl}} \
+    -off_state          {OFF_ST     {!ctrl}}
+
+# 4. Clamp-0 Isolation Strategy on PD_CORE1 -> PD_TOP Outputs
+set_isolation ISO_CORE1_TO_TOP \
+    -domain PD_CORE1 \
+    -isolation_power_net VDD_AON \
+    -isolation_ground_net VSS \
+    -clamp_value 0 \
+    -applies_to outputs
+
+set_isolation_control ISO_CORE1_TO_TOP \
+    -domain PD_CORE1 \
+    -isolation_signal core1_iso_clamp_en \
+    -isolation_sense high \
+    -location parent
+
+# 5. Power State Table (Nominal N6 0.75V / N12 0.75V + Low-Voltage DVFS 0.65V)
+add_port_state VDD_AON              -state {NOM_0P75 0.75} -state {LV_0P65 0.65}
+add_port_state SW_CORE1_HDR/vout    -state {NOM_0P75 0.75} -state {LV_0P65 0.65} -state {OFF off}
+add_port_state VSS                  -state {GND 0.00}
+
+create_pst NPU_PST -supplies {VDD_AON SW_CORE1_HDR/vout VSS}
+add_pst_state FULL_VISION_PREFILL   -pst NPU_PST -state {NOM_0P75 NOM_0P75 GND}
+add_pst_state DVFS_WEARABLE_DUAL    -pst NPU_PST -state {LV_0P65  LV_0P65  GND}
+add_pst_state LLM_DECODE_CORE1_OFF  -pst NPU_PST -state {NOM_0P75 OFF      GND}
+add_pst_state LLM_DECODE_LV_C1_OFF  -pst NPU_PST -state {LV_0P65  OFF      GND}

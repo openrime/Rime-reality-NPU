@@ -1,0 +1,21 @@
+{
+  "process_node": "TSMC_N6",
+  "nominal_clock_mhz": 1000,
+  "dvfs_low_power_clock_mhz": 650,
+  "nominal_voltage_v": 0.75,
+  "dvfs_low_power_voltage_v": 0.65,
+  "zero_tdp_policy": true,
+  "total_sram_bytes": 6291456,
+  "scheduler_tcm_sram_bytes": 32768,
+  "estimated_sram_area_mm2_range": [2.65, 2.95],
+  "estimated_subsystem_area_mm2_median": 4.20,
+  "estimated_active_power_w_50pct_util": 0.49,
+  "estimated_dvfs_power_w_0p65v": 0.38,
+  "effective_efficiency_etops_per_w": 4.2,
+  "floorplan_placement_guide": {
+    "aspect_ratio": "2.15 x 1.95 mm",
+    "left_wing": "Core 0 (Always-On): 4x256 PE quadrants + 32-lane VPU + 16x 2P L1 macros (1 MB)",
+    "center_spine": "16x SP HD L2 macros (4 MB) + 1-to-2 Multicast XBAR + 256b AXI4 DMA + 2D GridSample + RV32IMC Scheduler uC (32 KB SP ITCM/DTCM, ~0.04 mm2) + SQ/CQ Doorbell + CmdQueue",
+    "right_wing": "Core 1 (PD_CORE1 Power-Gated): 4x256 PE quadrants + 32-lane VPU + 16x 2P L1 macros (1 MB) surrounded by 25 um header switch halo"
+  }
+}

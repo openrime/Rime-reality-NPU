@@ -1,0 +1,7 @@
+# Preserve the exact reviewed bytes on Windows and Unix.
+* -text
+*.bin binary
+*.gguf binary
+*.npy binary
+*.pdf binary
+*.sig binary

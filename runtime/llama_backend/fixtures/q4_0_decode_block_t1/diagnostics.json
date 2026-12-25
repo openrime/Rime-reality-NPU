@@ -1,0 +1,27 @@
+{
+  "passed": true,
+  "source_frontend": "torch.export",
+  "dwconv_mode": "comp",
+  "rmsnorm_profile": "fast",
+  "weight_quant": "w4_g32",
+  "emit_microloop": true,
+  "host_cpu_fallback_used": false,
+  "fusions": [
+    "fuse_swiglu:mul_9",
+    "fuse_rmsnorm:mul_1",
+    "fuse_rmsnorm:mul_8",
+    "fuse_half_split_rope_4d_commute:add_1(T=1,H=4,D=64,segs=(64,))",
+    "fuse_half_split_rope_4d_commute:add_2(T=1,H=2,D=64,segs=(64,))",
+    "fuse_attention:view_5(q=1,kv=32,hq=4,hkv=2,d=64,scale=0.125,bias=False,mask=False)"
+  ],
+  "paddings": [],
+  "gaps": [],
+  "weight_policy": "resident",
+  "peak_x_bytes": 41984,
+  "tile_rows": 32,
+  "padded_rows": 49,
+  "target": "opennpu",
+  "hw_profile": "zcu102",
+  "numeric_contract": "bf16-matmul-fp32-kstripe8.v1",
+  "precision": "bf16"
+}

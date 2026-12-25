@@ -1,0 +1,28 @@
+{
+  "case_id": "concurrent_preemption",
+  "title": "Camera ISP 30 FPS Hard-Real-Time Vision Preempting Background Gemma 4 VLM On-Chip RV32IMC Scheduling Evaluation",
+  "model_family": "ISP/Vision + Gemma 4 E2B Concurrent Preemption",
+  "recipes": [
+    "zipdepth",
+    "resnet50",
+    "gemma4_e2b_w4"
+  ],
+  "priority": "System Architecture Validation (Scheme 3)",
+  "category": "Zero_Syscall_Dual_Priority_Preemption",
+  "input_resolution": [
+    1,
+    3,
+    384,
+    384
+  ],
+  "total_gmacs": 7.1,
+  "precision_mix": {
+    "int8": 0.85,
+    "w8a16": 0.15,
+    "bf16": 0.0
+  },
+  "pass_thresholds": {
+    "max_30fps_frame_budget_ms": 33.33,
+    "max_high_prio_vision_e2e_ms": 20.0
+  }
+}

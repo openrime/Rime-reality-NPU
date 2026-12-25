@@ -1,0 +1,178 @@
+name: RR-NPU PR & Architecture Guard CI
+
+on:
+  pull_request:
+    branches: [main, master, develop]
+  push:
+    branches: [main, master, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rrnpu-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # ===========================================================================
+  # 1. Fast Architectural, License (Zero-GPL), Manifest & ASIC Signoff Gate
+  # ===========================================================================
+  arch-hygiene-and-docs:
+    name: Architecture, License & ASIC Signoff Guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run Cleanroom Hygiene, Zero-GPL & PR Architecture Guardrails
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/python:$PWD" python3 -B -m unittest -v \
+            tests.release.test_cleanroom_hygiene \
+            tests.release.test_pr_architecture_guard \
+            tests.release.test_docs_site \
+            tests.unit.test_benchmarks
+      - name: Run Makefile documentation & TSMC N12/N6 manifest target
+        run: make docs
+
+  # ===========================================================================
+  # 2. Pure Apache-2.0 C11/C++17 Runtime, RV32IMC FW & Lock-Free SQ/CQ Gate
+  # ===========================================================================
+  runtime-c11-gcc-clang:
+    name: C11/C++17 Runtime & SQ/CQ HAL (GCC + Clang)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test C11/C++17 runtime & GGML backend (GCC strict)
+        run: |
+          make build
+          make -C runtime test
+      - name: Verify branded rrnpu_umq.h C11 strict header cleanliness
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -pedantic -Iruntime/hal -Iruntime/firmware \
+            -fsyntax-only runtime/hal/rrnpu_umq.h
+      - name: Cross-check strict compilation with Clang / Clang++
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang
+          make -C runtime clean
+          CC=clang CXX=clang++ make -C runtime tests
+
+  # ===========================================================================
+  # 3. Dual-Track Compiler (`rrnpu` + `opennpu`), Symmem & 10-Case `model_eval`
+  # ===========================================================================
+  compiler-verifier-and-model-eval:
+    name: Compiler, Formal Verifier & 10-Case Model Eval
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - name: Build native C11 runtime
+        run: make build
+      - name: Install RR-NPU / OpenNPU SDK and host compiler dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python3 -m pip install -e . onnx==1.17.0 numpy pillow
+      - name: Smoke-test dual-track `rrnpu` and `opennpu` CLIs
+        run: |
+          rrnpu --version
+          opennpu --version
+          rrnpu list-profiles >/dev/null
+          rrnpu list-recipes >/dev/null
+          rrnpu verify examples/offline_demo --strict
+          rrnpu compile --recipe raft_small --hw-profile rrnpu_n12_700m --dry-run >/dev/null
+          rrnpu compile --recipe vggt_mobile --hw-profile rrnpu_n6_1ghz --dry-run >/dev/null
+          rrnpu compile --recipe gemma4_e2b_w4 --hw-profile rrnpu_n12_700m --dry-run >/dev/null
+          opennpu compile --recipe resnet50 --hw-profile asic_n12_700m --dry-run >/dev/null
+      - name: Run full Python unit, formal symmem, and release test suites
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/python:$PWD" OPENNPU_ROOT="$PWD" \
+            python3 -B -m unittest discover -s tests -t . -v
+      - name: Run all 10 Case-by-Case 3-Tier model evaluations & generate reports
+        run: make eval
+      - name: Upload 10-Case Model Evaluation Markdown & JSON Reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: rrnpu-model-eval-reports
+          path: model_eval/cases/*/reports/*
+          retention-days: 14
+
+  # ===========================================================================
+  # 4. Dual-Scope Verilator RTL Gate (256-PE Golden + 2x1024 `rrnpu_subsystem_top`)
+  # ===========================================================================
+  rtl-verilator-dual-scope:
+    name: Verilator RTL (256-PE Golden & 2x1024 RR-NPU Top)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+      - uses: veryl-lang/setup-verilator@v1.0.2
+        with:
+          version: "5.054"
+      - name: Install RTL build accelerators and PyTorch reference environment
+        run: |
+          verilator --version
+          sudo apt-get update
+          sudo apt-get install -y ccache mold
+          python3 -m pip install --upgrade pip
+          python3 -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python3 -m pip install -e . onnx==1.17.0 numpy
+      - name: Lint, build & run 256-PE 0-ULP Wire-ABI golden core + PyTorch bit-exact check
+        run: |
+          make -C rtl/sim lint sim smoke JOBS=2
+          PYTHONDONTWRITEBYTECODE=1 OPENNPU_SIM="$PWD/rtl/sim/build/opennpu_sim" \
+            python3 -B -m unittest -v \
+            tests.unit.test_layout_and_activations.ModelTests.test_numeric_boundaries
+      - name: Lint, build & run full 2x1024 MAC + RV32IMC + SQ/CQ `rrnpu_subsystem_top`
+        run: |
+          make asic-lint asic-sim JOBS=2
+
+  # ===========================================================================
+  # 5. Unified Branch-Protection Gate Summary
+  # ===========================================================================
+  pr-gate-summary:
+    name: RR-NPU PR Gate Summary
+    if: always()
+    needs:
+      - arch-hygiene-and-docs
+      - runtime-c11-gcc-clang
+      - compiler-verifier-and-model-eval
+      - rtl-verilator-dual-scope
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Publish PR Guardrail Summary & Enforce All-Green Verdict
+        run: |
+          {
+            echo "## Rime-reality-NPU (\`RR-NPU\`) PR Check Summary"
+            echo ""
+            echo "| Guardrail Suite | Result |"
+            echo "| :--- | :---: |"
+            echo "| Architecture, Zero-GPL License & TSMC 12nm/6nm Signoff | \`${{ needs.arch-hygiene-and-docs.result }}\` |"
+            echo "| C11/C++17 Runtime, RV32IMC FW & Lock-Free SQ/CQ (GCC + Clang) | \`${{ needs.runtime-c11-gcc-clang.result }}\` |"
+            echo "| Dual-Track \`rrnpu\`/\`opennpu\` Compiler, \`symmem\` & 10-Case \`model_eval\` | \`${{ needs.compiler-verifier-and-model-eval.result }}\` |"
+            echo "| Verilator Dual-Scope RTL (256-PE Golden & 2x1024 \`rrnpu_subsystem_top\`) | \`${{ needs.rtl-verilator-dual-scope.result }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for res in \
+            "${{ needs.arch-hygiene-and-docs.result }}" \
+            "${{ needs.runtime-c11-gcc-clang.result }}" \
+            "${{ needs.compiler-verifier-and-model-eval.result }}" \
+            "${{ needs.rtl-verilator-dual-scope.result }}"; do
+            if [ "$res" != "success" ]; then
+              echo "PR Gate Failed: one or more required RR-NPU CI jobs returned '$res'." >&2
+              exit 1
+            fi
+          done
+          echo "All RR-NPU PR Guardrail Checks PASSED!"
