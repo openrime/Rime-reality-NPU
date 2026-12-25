@@ -32,7 +32,10 @@ class ModelEvalSuiteTests(unittest.TestCase):
         self.assertEqual([c.name for c in cases], expected_ids)
 
         summary = run_suite(case_filter="all", tier="all", write_reports=False)
-        self.assertTrue(summary["all_passed"])
+        self.assertTrue(
+            summary["all_passed"],
+            f"Failed model_eval cases: {[c for c in summary['cases'] if not c['passed']]}",
+        )
         self.assertEqual(summary["cases_evaluated"], 10)
 
     def test_markdown_report_generation_for_raft_and_preemption(self) -> None:

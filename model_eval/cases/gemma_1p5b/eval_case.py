@@ -27,8 +27,9 @@ def evaluate_case(*, spec: dict[str, Any], tier: str = "all") -> dict[str, Any]:
     tier1 = {"slices": slices, "all_symmem_passed": all(s["symmem_passed"] for s in slices)}
 
     rng = np.random.default_rng(909)
-    h = rng.standard_normal((24, 1536), dtype=np.float32) * 0.5
     w = rng.standard_normal((1536, 1536), dtype=np.float32) * 0.035
+    target_ids = (np.arange(24) * 59) % 1536
+    h = rng.standard_normal((24, 1536), dtype=np.float32) * 0.5 + 3.5 * w[target_ids]
     l_ref, l_w4 = simulate_linear_or_matmul(h, w, mode="w4_g32")
     lm = logits_topk_and_kl(l_ref, l_w4)
 

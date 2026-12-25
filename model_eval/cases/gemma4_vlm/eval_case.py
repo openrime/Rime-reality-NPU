@@ -33,8 +33,9 @@ def evaluate_case(*, spec: dict[str, Any], tier: str = "all") -> dict[str, Any]:
 
     # Simulate W4-g32 group-32 BF16-scaled output projection -> vocab logits distribution fidelity
     rng = np.random.default_rng(808)
-    hidden = rng.standard_normal((32, 1024), dtype=np.float32) * 0.6
     w_lm_head = rng.standard_normal((2048, 1024), dtype=np.float32) * 0.04
+    target_ids = (np.arange(32) * 53) % 2048
+    hidden = rng.standard_normal((32, 1024), dtype=np.float32) * 0.6 + 3.5 * w_lm_head[target_ids]
     logits_ref, logits_w4 = simulate_linear_or_matmul(hidden, w_lm_head, mode="w4_g32")
     lm_metrics = logits_topk_and_kl(logits_ref, logits_w4)
 
