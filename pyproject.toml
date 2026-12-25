@@ -7,7 +7,7 @@ name = "opennpu"
 version = "1.2.0"
 description = "Rime-reality-NPU (RR-NPU): 12nm/6nm Scalable Vision-Perception & Multimodal VLM ASIC NPU, OpenNPU Compiler & Pure Apache-2.0 Runtime"
 readme = "README.md"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
 requires-python = ">=3.10"
 authors = [
     { name = "Rime-reality-NPU (RR-NPU) & OpenRime Contributors" },
