@@ -36,3 +36,7 @@ fpga/zcu102/fixtures/smoke_high_ddr/image.bin
 work_*/
 .tmp_work/
 .DS_Store
+
+# Internal / untracked baseline notes
+vit_llm_cnn_12_6nm_npu.md
+docs/vit_llm_cnn_12_6nm_npu.md

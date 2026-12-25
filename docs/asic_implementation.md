@@ -1,6 +1,6 @@
 # Rime-reality-NPU (RR-NPU) TSMC 12nm / 6nm Physical Implementation & PPA Signoff Guide
 
-Complementing the project baseline report [`docs/vit_llm_cnn_12_6nm_npu.md`](vit_llm_cnn_12_6nm_npu.md), this guide documents the physical implementation methodology, EDA scripts (`asic/`), and signoff gates taking **Rime-reality-NPU** (**RR-NPU**) from FPGA RTL to TSMC N12 (`12FFC+`) and TSMC N6 tape-out.
+Complementing the microarchitecture specification [`docs/architecture.md`](architecture.md), this guide documents the physical implementation methodology, EDA scripts (`asic/`), and signoff gates taking **Rime-reality-NPU** (**RR-NPU**) from FPGA RTL to TSMC N12 (`12FFC+`) and TSMC N6 tape-out.
 
 ---
 

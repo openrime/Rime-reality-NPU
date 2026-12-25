@@ -13,7 +13,6 @@ ASIC_DIR = REPO_ROOT / "asic"
 
 def verify_docs_and_asic_manifests() -> None:
     required_docs = (
-        "vit_llm_cnn_12_6nm_npu.md",
         "architecture.md",
         "compiler.md",
         "model_zoo.md",

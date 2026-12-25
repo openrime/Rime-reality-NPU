@@ -236,7 +236,7 @@ def estimate_roofline_latency_ms(
     cmdq_dispatch_ms: float = 0.35,
     single_core_decode: bool = False,
 ) -> dict[str, float]:
-    """Analytical roofline estimator matching Section 5 of docs/vit_llm_cnn_12_6nm_npu.md."""
+    """Analytical roofline estimator matching the RR-NPU TSMC N12/N6 architecture specification (docs/architecture.md)."""
     ratio_sum = int8_ratio + w8a16_ratio + bf16_ratio
     if abs(ratio_sum - 1.0) > 1e-4:
         raise ValueError(f"Precision ratios must sum to 1.0, got {ratio_sum}")
