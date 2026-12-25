@@ -57,10 +57,10 @@ module opennpu_icg (
     );
 `else
     // Glitch-free negative-level latch behavioral model for Verilator / VCS / DC inference
-    reg en_latched;
-    always @* begin
+    logic en_latched;
+    always_latch begin
         if (!clk_in) begin
-            en_latched = en | dft_scan_en;
+            en_latched <= en | dft_scan_en;
         end
     end
     assign clk_out = clk_in & en_latched;

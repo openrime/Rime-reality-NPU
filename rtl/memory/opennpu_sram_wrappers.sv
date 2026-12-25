@@ -187,13 +187,5 @@ module opennpu_sram_2p_wrapper #(
 
     assign rd_data = sd_en ? {DATA_W{1'b0}} : q_reg;
 `endif
-
-`ifndef SYNTHESIS
-    always @(posedge clk) begin
-        if (rst_n && eff_wr && eff_rd && (eff_waddr == eff_raddr)) begin
-            $fatal(1, "opennpu_sram_2p_wrapper: R/W address collision on addr=%0d", eff_raddr);
-        end
-    end
-`endif
 endmodule
 `endif

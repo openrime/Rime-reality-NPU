@@ -152,14 +152,15 @@ module opennpu_vpu_sfu8_bram #(
         reg [31:0] x_r0;
 
         // For OP_SIGMOID: compute exp(-|x|) then 1/(1+e^-|x|); for OP_TANH: 2*sigmoid(2x)-1
+        wire [2:0]  op_s0           = op_p[0];
+        wire [7:0]  raw_exp         = x_r0[30:23];
         wire        is_sig_or_tanh0 = (op_s0 == OP_SIGMOID) || (op_s0 == OP_TANH);
-        wire [7:0]  sig_scaled_exp  = (op_s0 == OP_TANH && in_exp != 8'd0 && in_exp < 8'd254) ? (in_exp + 8'd1) : in_exp;
-        wire [31:0] x_in    = is_sig_or_tanh0 ? {1'b1, sig_scaled_exp, x_r0[22:0]} : x_r0;
-        wire        orig_sign_s0 = x_r0[31];
-        wire [2:0]  op_s0   = op_p[0];
-        wire        in_sign = x_in[31];
-        wire [30:0] in_mag  = x_in[30:0];
-        wire [7:0]  in_exp  = x_in[30:23];
+        wire [7:0]  sig_scaled_exp  = (op_s0 == OP_TANH && raw_exp != 8'd0 && raw_exp < 8'd254) ? (raw_exp + 8'd1) : raw_exp;
+        wire [31:0] x_in            = is_sig_or_tanh0 ? {1'b1, sig_scaled_exp, x_r0[22:0]} : x_r0;
+        wire        orig_sign_s0    = x_r0[31];
+        wire        in_sign         = x_in[31];
+        wire [30:0] in_mag          = x_in[30:0];
+        wire [7:0]  in_exp          = x_in[30:23];
         wire        in_nan  = (in_mag > 31'h7f800000);
         wire        in_inf  = (in_mag == 31'h7f800000);
         wire        in_zero = (in_mag == 31'd0);

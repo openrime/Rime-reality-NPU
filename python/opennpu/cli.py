@@ -87,7 +87,7 @@ def parser(prog: str = "opennpu"):
     doctor = commands.add_parser("doctor", help="inspect dependencies and native executables")
     doctor.add_argument("--runner-bin", type=Path)
     doctor.add_argument("--backend", choices=["zcu102", "asic_soc", "mock"], default="mock")
-    doctor.add_argument("--hw-profile", choices=sorted(SUPPORTED_PROFILES), default="asic_n12_700m")
+    doctor.add_argument("--hw-profile", choices=sorted(SUPPORTED_PROFILES), default=DEFAULT_PROFILE)
     doctor.add_argument("--uio", default="auto")
     bench = commands.add_parser("bench", help="measure local binary verification throughput")
     bench.add_argument("bundle", type=Path)

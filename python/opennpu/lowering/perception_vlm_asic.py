@@ -287,6 +287,7 @@ def build_flash_attention_l1_schedule(
     head_dim: int = 64,
     rope_mode: str = "2d_axial",
     cross_view_frames: int = 1,
+    kv_elem_bytes: int = 1,
     hw_profile: str = "asic_n12_700m",
 ) -> dict[str, Any]:
     """Tile FlashAttention-2 into 1 MB Private L1 SRAM + 4 MB Shared L2 for DINOv3 / VGGT-Mobile."""
@@ -296,7 +297,7 @@ def build_flash_attention_l1_schedule(
     bc = 128 if head_dim <= 64 else 64
     tile_l1_bytes = (br * head_dim * 2) + 2 * (bc * head_dim * 2) + (br * bc * 4) + (br * head_dim * 4)
     total_tokens = seq_len * cross_view_frames
-    kv_total_bytes = 2 * total_tokens * num_heads * head_dim * 2
+    kv_total_bytes = 2 * total_tokens * num_heads * head_dim * kv_elem_bytes
     return {
         "hw_profile": prof.name,
         "total_tokens": total_tokens,

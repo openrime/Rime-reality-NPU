@@ -111,7 +111,7 @@ def build_and_verify_wire_abi_slice(
     symmem_report = verify_binary_program(bytes(img), task)
     op2_flags = encode_asic_op2_flags(
         0,
-        morph_mode=spec.morph_mode,
+        morph_mode=1 if spec.precision == "w4_g32" else spec.morph_mode,
         precision="w4_g32" if spec.precision == "w4_g32" else spec.precision,
         tp2_all_reduce=(spec.mcast_both and spec.precision != "w4_g32"),
         gemv_m1_fold=(spec.precision == "w4_g32"),
