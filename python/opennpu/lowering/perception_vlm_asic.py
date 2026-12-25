@@ -1,6 +1,6 @@
 """ASIC Perception & Multimodal Lowering, Scheduling, and Precision Templates.
 
-Implements the five compiler extensions defined in `docs/vit_llm_cnn_12_6nm_npu.md`:
+Implements the five RR-NPU compiler extensions defined in `docs/compiler.md`:
   1. Export-time structural reparameterization branch folding (MobileCLIP-S1/S2 & ZipDepth).
   2. RAFT Tiled 4D Correlation Volume L2 residency + 2D GridSample (`OP18`) + W8A16 ConvGRU
      SFU `sigmoid/tanh` + `OP19` 3x3 Convex Upsampling + Hardware Command Queue iterative loop.

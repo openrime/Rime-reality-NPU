@@ -1,3 +1,7 @@
+<div align="center">
+
+<img src="docs/images/rime-reality-npu-icon.png" alt="Rime-reality-NPU (RR-NPU) Icon" width="140" />
+
 # Rime-reality-NPU (RR-NPU)
 
 **12nm / 6nm Scalable Vision-Perception & Multimodal VLM ASIC NPU**
@@ -7,10 +11,12 @@
 [![Nodes: TSMC N12 & N6](https://img.shields.io/badge/Foundry-TSMC_N12_%7C_N6-00897B.svg)](docs/asic_implementation.md)
 [![ISA: OpenNPU Wire-ABI v1.0](https://img.shields.io/badge/Toolchain-OpenNPU_Wire--ABI_0x4E315047-6A1B9A.svg)](docs/compiler.md)
 
+[Architecture Specification](docs/architecture.md) · [Compiler & ISA Extensions](docs/compiler.md) · [Target Model Zoo](docs/model_zoo.md) · [Model Evaluation Lab (`model_eval/`)](model_eval/README.md) · [TSMC 12nm/6nm Signoff Guide](docs/asic_implementation.md) · [Simulation Guide](docs/simulation.md)
+
+</div>
+
 > **Project**: **Rime-reality-NPU** (Short Name: **`RR-NPU`**) · **Repository**: [`https://github.com/openrime/Rime-reality-NPU.git`](https://github.com/openrime/Rime-reality-NPU.git)  
 > **Upstream Foundation**: Evolved from [`openasic-org/OpenNPU`](https://github.com/openasic-org/OpenNPU) (`v1.1.0`) with **100% 64-Byte Wire-ABI (`0x4E315047`) Toolchain Compatibility** and a **100% Pure `Apache-2.0`** hardware-software stack (zero `GPL` dependencies).
-
-[Architecture Specification](docs/architecture.md) · [Compiler & ISA Extensions](docs/compiler.md) · [Target Model Zoo](docs/model_zoo.md) · [Model Evaluation Lab (`model_eval/`)](model_eval/README.md) · [TSMC 12nm/6nm Signoff Guide](docs/asic_implementation.md) · [Simulation Guide](docs/simulation.md) · [Architecture Baseline](docs/vit_llm_cnn_12_6nm_npu.md)
 
 ---
 
