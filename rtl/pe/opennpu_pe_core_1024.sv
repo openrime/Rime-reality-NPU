@@ -70,7 +70,7 @@ module opennpu_pe_core_1024 #(
     //   - core_geom_mode == 2 (1x64x16K) -> each 256-PE cluster runs 4x16x4K (mode 2) or M=1 W4 Fold (mode 3)
     wire [1:0] sub_mode = (core_geom_mode == 2'd0) ? 2'd0 :
                           (core_geom_mode == 2'd1) ? 2'd1 :
-                          (core_geom_mode == 2'd2) ? (is_w4 && ENABLE_M1_FOLD ? 2'd3 : 2'd2) : 2'd3;
+                          (core_geom_mode == 2'd2) ? ((is_w4 && (ENABLE_M1_FOLD != 0)) ? 2'd3 : 2'd2) : 2'd3;
 
     wire [CLUSTERS_PER_CORE-1:0] cluster_nan;
     assign any_nan_inf = |cluster_nan;

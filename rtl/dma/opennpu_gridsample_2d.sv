@@ -103,6 +103,8 @@ module opennpu_gridsample_2d #(
     reg [3:0]         unfold_tap;   // 0..8 for 3x3 spatial unfold
 
     // Clamp & OOB helper for current corner
+    wire [1:0] tap_dx = 2'(unfold_tap % 4'd3);
+    wire [1:0] tap_dy = 2'(unfold_tap / 4'd3);
     reg signed [16:0] cur_cx, cur_cy;
     always @* begin
         if (!cfg_unfold) begin
@@ -110,8 +112,8 @@ module opennpu_gridsample_2d #(
             cur_cy = corner_idx[1] ? y1_i : y0_i;
         end else begin
             // 3x3 unfold centered at (q_idx % cfg_w, q_idx / cfg_w) + (-1..+1, -1..+1)
-            cur_cx = $signed({1'b0, q_idx % cfg_w}) + $signed({15'd0, unfold_tap % 4'd3}) - 17'sd1;
-            cur_cy = $signed({1'b0, q_idx / cfg_w}) + $signed({15'd0, unfold_tap / 4'd3}) - 17'sd1;
+            cur_cx = $signed({1'b0, q_idx % cfg_w}) + $signed({15'd0, tap_dx}) - 17'sd1;
+            cur_cy = $signed({1'b0, q_idx / cfg_w}) + $signed({15'd0, tap_dy}) - 17'sd1;
         end
     end
 

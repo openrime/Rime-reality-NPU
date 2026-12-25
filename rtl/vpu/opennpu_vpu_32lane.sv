@@ -112,8 +112,14 @@ module opennpu_vpu_32lane #(
     genvar s;
     generate
         for (s = 0; s < NUM_SLICES; s = s + 1) begin : g_vpu_slice
-            wire [15:0] sl_rows  = base_q + ((s < rem_r) ? 16'd1 : 16'd0);
-            wire [15:0] row_off  = (s * base_q) + ((s < rem_r) ? 16'(s) : {14'd0, rem_r});
+            wire rem_hit;
+            if (s < 3) begin : g_rem_chk
+                assign rem_hit = (2'(s) < rem_r);
+            end else begin : g_no_rem
+                assign rem_hit = 1'b0;
+            end
+            wire [15:0] sl_rows  = base_q + (rem_hit ? 16'd1 : 16'd0);
+            wire [15:0] row_off  = 16'(16'(s) * base_q) + (rem_hit ? 16'(s) : {14'd0, rem_r});
             assign sl_active[s]  = (sl_rows != 16'd0);
 
             wire [ADDR_W-1:0] sl_in_off  = ADDR_W'(row_off * cfg_in_stride_w);
