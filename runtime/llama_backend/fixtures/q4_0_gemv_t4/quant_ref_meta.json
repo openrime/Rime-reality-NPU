@@ -1,0 +1,6 @@
+{
+  "ref_mode": "w4_g32_wire_fp32_golden",
+  "source": "canonical_wire_decoded_ieee754_fp32_golden",
+  "weight_quant": "w4_g32",
+  "output_dtype": "fp32"
+}

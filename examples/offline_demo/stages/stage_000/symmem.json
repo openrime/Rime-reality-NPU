@@ -1,0 +1,40 @@
+{
+  "passed": true,
+  "non_circular": true,
+  "compiler_imports": 0,
+  "imem_depth": 256,
+  "pages": 1,
+  "total_records": 4,
+  "op_histogram": {
+    "op2_pe": 1,
+    "op2_m1_fold": 0,
+    "op2_m1_fold_active": 0,
+    "op4_dma": 2,
+    "op4_win": 0,
+    "op5_store": 1,
+    "op17_moe": 0,
+    "op18_pack": 0,
+    "op20_imem": 0,
+    "op21_vpu": 0
+  },
+  "dma_rows_gt_8193_count": 0,
+  "dma_pipelined_pairs_checked": 0,
+  "cross_engine_unordered_pairs_checked": 0,
+  "max_sram_hwm_bytes": {
+    "W0": 8192,
+    "W1": 0,
+    "X0": 6144,
+    "X1": 0
+  },
+  "sram_bounds_ok": true,
+  "output_ddr_100pct_written": true,
+  "aux_meta_warnings": [],
+  "vstream_census": {
+    "explicit_inner_strides": 0,
+    "max_explicit_inner_stride": 0,
+    "max_accum_vst_col_words": 0,
+    "bg_pf_mode3_ops": 0,
+    "bg_pf_mode3_with_s2_ops": 0
+  },
+  "image_sha256": "2ae2b28f8c1745f8897848a29ca43e1f36f9e8f424700f781e08ecd5ecdbf23a"
+}

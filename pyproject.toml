@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "opennpu"
+version = "1.2.0"
+description = "Rime-reality-NPU (RR-NPU): 12nm/6nm Scalable Vision-Perception & Multimodal VLM ASIC NPU, OpenNPU Compiler & Pure Apache-2.0 Runtime"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+authors = [
+    { name = "Rime-reality-NPU (RR-NPU) & OpenRime Contributors" },
+    { name = "Yanxi Lin (OpenNPU Baseline)", email = "linyx0714@gmail.com" },
+]
+dependencies = ["numpy>=1.21"]
+
+[project.urls]
+Homepage = "https://github.com/openrime/Rime-reality-NPU"
+Repository = "https://github.com/openrime/Rime-reality-NPU.git"
+Issues = "https://github.com/openrime/Rime-reality-NPU/issues"
+Upstream = "https://github.com/openasic-org/OpenNPU"
+
+[project.optional-dependencies]
+board = ["numpy>=1.21", "Pillow>=9.0"]
+host = ["onnx>=1.17", "torch>=2.6", "Pillow>=9.0"]
+recipes = [
+    "onnx>=1.17", "torch>=2.6", "Pillow>=9.1", "torchvision>=0.21",
+    "transformers>=4.52,<5", "safetensors", "huggingface_hub>=0.26,<1",
+    "einops", "accelerate",
+]
+
+[project.scripts]
+rrnpu = "rrnpu.cli:main"
+opennpu = "opennpu.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "python"}
+
+[tool.setuptools.packages.find]
+where = ["python"]
+include = ["opennpu", "opennpu.*", "rrnpu", "rrnpu.*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+"opennpu.recipes" = ["catalog.json"]
+"opennpu.board" = ["labels.json"]

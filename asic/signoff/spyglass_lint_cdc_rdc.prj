@@ -1,0 +1,39 @@
+# =============================================================================
+# Synopsys SpyGlass Lint / CDC / RDC / LP (UPF) Signoff Project
+# Zero-Waiver Policy for Rime-reality-NPU 12nm/6nm RTL Freeze
+# =============================================================================
+
+read_file -type sourcelist {
+    ../../rtl/top/opennpu_asic_pkg.sv
+    ../../rtl/top/opennpu_reset_icg.sv
+    ../../rtl/top/opennpu_clocks.v
+    ../../rtl/memory/opennpu_sram_wrappers.sv
+    ../../rtl/dma/opennpu_gridsample_2d.sv
+    ../../rtl/dma/opennpu_axi4_unified_dma.sv
+    ../../rtl/memory/opennpu_l2_shared.sv
+    ../../rtl/memory/opennpu_mcast_xbar.sv
+    ../../rtl/control/opennpu_doorbell_sqcq.sv
+    ../../rtl/control/opennpu_rv32imc_sched_uc.sv
+    ../../rtl/control/opennpu_cmd_queue.sv
+    ../../rtl/pe/opennpu_pe_core_1024.sv
+    ../../rtl/vpu/opennpu_vpu_32lane.sv
+    ../../rtl/top/opennpu_core.sv
+    ../../rtl/top/opennpu_asic_core_1024.sv
+    ../../rtl/top/opennpu_subsystem_top.sv
+    ../../rtl/top/rrnpu_subsystem_top.sv
+}
+read_file -type upf ../upf/opennpu_subsystem.upf
+
+set_option top opennpu_subsystem_top
+set_option enableSV yes
+set_option incdir {../../rtl/vpu/luts}
+set_option define {SYNTHESIS}
+
+# Enforce strict ASIC signoff rules:
+# - Disallow `initial` blocks / `$readmemh` in synthesizable RTL (W430 / Synth_5273)
+# - Verify single-clock domain cleanliness & ARSR reset synchronizer (`opennpu_arsr_sync`)
+# - Verify UPF `PD_CORE1` isolation cells clamp all crossing nets before `core1_pwr_switch_on` drops
+current_goal lint/lint_rtl
+current_goal cdc/cdc_verify_struct
+current_goal cdc/rdc_verify_struct
+current_goal lp/lp_verify_upf

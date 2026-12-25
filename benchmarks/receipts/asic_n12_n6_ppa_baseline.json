@@ -1,0 +1,46 @@
+{
+  "schema": "opennpu.asic_ppa_baseline.v1",
+  "project": "Rime-reality-NPU",
+  "short_name": "RR-NPU",
+  "repository": "https://github.com/openrime/Rime-reality-NPU.git",
+  "architecture": "2x1024_MAC_4x256_Clustered_64Lane_VPU_6MB_SRAM_Unified_Single_Clock",
+  "ext_lpddr_bandwidth_gbps": 32.0,
+  "process_nodes": {
+    "TSMC_N12_700MHz": {
+      "clock_mhz": 700,
+      "boost_clock_mhz": 800,
+      "voltage_v": 0.75,
+      "peak_tops": { "int8_w4": 2.867, "w8a16": 1.434, "bf16": 0.717 },
+      "effective_tops_50pct": 1.434,
+      "area_mm2": { "logic": 2.42, "sram_6mb": 5.80, "gridsample_delta": 0.15, "subsystem_total_median": 9.10 },
+      "active_power_w_median": 0.62,
+      "efficiency_etops_per_w": 2.3,
+      "relative_nre_vs_n6": 0.35
+    },
+    "TSMC_N6_1GHz": {
+      "clock_mhz": 1000,
+      "dvfs_0p65v_clock_mhz": 650,
+      "voltage_v": 0.75,
+      "peak_tops": { "int8_w4": 4.096, "w8a16": 2.048, "bf16": 1.024 },
+      "effective_tops_50pct": 2.048,
+      "area_mm2": { "logic": 1.02, "sram_6mb": 2.80, "gridsample_delta": 0.08, "subsystem_total_median": 4.20 },
+      "active_power_w_median": 0.49,
+      "dvfs_0p65v_power_w_median": 0.38,
+      "efficiency_etops_per_w": 4.2
+    }
+  },
+  "target_model_benchmarks": [
+    { "model": "ResNet-50 (224x224)", "priority": "high", "gmacs": 4.1, "precision": "INT8", "n12_700m_ms": "4.2-4.9", "n12_700m_tput": "200-240 FPS", "n6_1ghz_tput": "285-340 FPS" },
+    { "model": "MobileCLIP-S1 (256x256)", "priority": "high", "gmacs": 3.8, "precision": "INT8 + local W8A16", "n12_700m_ms": "4.8-6.0", "n12_700m_tput": "165-205 FPS", "n6_1ghz_tput": "235-295 FPS" },
+    { "model": "MobileCLIP-S2 (256x256)", "priority": "high", "gmacs": 5.4, "precision": "INT8 + local W8A16", "n12_700m_ms": "6.8-8.5", "n12_700m_tput": "115-145 FPS", "n6_1ghz_tput": "165-205 FPS" },
+    { "model": "ZipDepth NPU (384x384)", "priority": "high", "gmacs": 3.0, "precision": "70% INT8 + 30% W8A16", "n12_700m_ms": "5.0-6.8", "n12_700m_tput": "145-200 FPS", "n6_1ghz_tput": "205-285 FPS" },
+    { "model": "RAFT-Small (384x512, 8 iters)", "priority": "high_new", "gmacs": 26.0, "precision": "INT8 Corr + W8A16 GRU + GridSample", "n12_700m_ms": "33-45", "n12_700m_tput": "22-30 FPS", "n6_1ghz_tput": "31-43 FPS" },
+    { "model": "RAFT-Large (384x512, 12 iters)", "priority": "high_new", "gmacs": 150.0, "precision": "INT8 Corr + W8A16 GRU + GridSample", "n12_700m_ms": "190-260", "n12_700m_tput": "3.8-5.2 FPS", "n6_1ghz_tput": "5.4-7.4 FPS" },
+    { "model": "DINOv3 ViT-S/16 (224p / 512p)", "priority": "high", "gmacs": 4.6, "precision": "80% INT8 + 20% W8A16", "n12_700m_ms": "5.5-7.0 / 29-39", "n12_700m_tput": "140-180 / 25-34 FPS", "n6_1ghz_tput": "200-255 / 36-49 FPS" },
+    { "model": "DINOv3 ViT-B/16 (224p / 512p)", "priority": "high", "gmacs": 17.6, "precision": "80% INT8 + 20% W8A16", "n12_700m_ms": "21-27 / 110-145", "n12_700m_tput": "37-47 / 7-9 FPS", "n6_1ghz_tput": "53-67 / 10-13 FPS" },
+    { "model": "VGGT-Mobile (384p 1-view / 4-view)", "priority": "core_challenge", "gmacs": 35.0, "precision": "70% INT8 + 20% W8A16 + <=10% BF16", "n12_700m_ms": "55-80 / 240-330", "n12_700m_tput": "12-18 FPS / 3.0-4.2 grp/s", "n6_1ghz_tput": "17-26 FPS / 4.3-6.0 grp/s" },
+    { "model": "Gemma 4 E2B (5.1B total / 2.3B active PLE)", "priority": "low_new", "gmacs": 2.3, "precision": "W4-g32 + Async PLE + Shared KV", "n12_700m_ms": "TTFT 1.10-1.35s", "n12_700m_tput": "Prefill 380-460 / Decode 17-22 tok/s", "n6_1ghz_tput": "Prefill 540-660 / Decode 17-22 tok/s" },
+    { "model": "Gemma-4B Dense VLM (~3.8B active)", "priority": "low_new", "gmacs": 3.8, "precision": "W4-g32 + W8A16 Vision + Shared KV", "n12_700m_ms": "TTFT 1.75-2.15s", "n12_700m_tput": "Prefill 240-300 / Decode 11-14 tok/s", "n6_1ghz_tput": "Prefill 340-430 / Decode 11-14 tok/s" },
+    { "model": "Gemma-1.5B", "priority": "low", "gmacs": 1.5, "precision": "W4-g32 + Core1 PG Decode", "n12_700m_ms": "TTFT 0.75-0.95s", "n12_700m_tput": "Prefill 550-680 / Decode 25-31 tok/s", "n6_1ghz_tput": "Prefill 780-970 / Decode 25-31 tok/s" }
+  ]
+}

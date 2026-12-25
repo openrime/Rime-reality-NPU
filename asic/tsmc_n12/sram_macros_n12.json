@@ -1,0 +1,56 @@
+{
+  "process_node": "TSMC_N12_12FFC_PLUS",
+  "nominal_clock_mhz": 700,
+  "boost_clock_mhz": 800,
+  "nominal_voltage_v": 0.75,
+  "zero_tdp_policy": true,
+  "total_sram_bytes": 6291456,
+  "scheduler_tcm_sram_bytes": 32768,
+  "estimated_sram_area_mm2_range": [5.40, 6.20],
+  "estimated_subsystem_area_mm2_median": 9.10,
+  "estimated_active_power_w_50pct_util": 0.62,
+  "floorplan_topology": "LEFT_CORE0_1MB_L1__CENTER_4MB_SHARED_L2_XBAR_DMA_GRIDSAMPLE__RIGHT_CORE1_1MB_L1_PG",
+  "macros": [
+    {
+      "hierarchy": "u_npu_core0_aon/u_private_l1_1mb",
+      "power_domain": "PD_TOP",
+      "type": "2P_1R1W_HS",
+      "words": 4096,
+      "bits": 128,
+      "instances_per_core": 16,
+      "capacity_bytes": 1048576,
+      "features": ["byte_write_mask", "light_sleep", "mbist_mux", "row_col_redundancy_repair"]
+    },
+    {
+      "hierarchy": "g_core1_pg_domain.u_npu_core1_pg/u_private_l1_1mb",
+      "power_domain": "PD_CORE1",
+      "type": "2P_1R1W_HS",
+      "words": 4096,
+      "bits": 128,
+      "instances_per_core": 16,
+      "capacity_bytes": 1048576,
+      "features": ["byte_write_mask", "power_gate_shutdown_sd", "mbist_mux", "row_col_redundancy_repair"]
+    },
+    {
+      "hierarchy": "u_shared_l2_4mb/g_l2_bank[*].u_l2_sp_macro",
+      "power_domain": "PD_TOP",
+      "type": "SP_1RW_HD",
+      "words": 8192,
+      "bits": 256,
+      "instances": 16,
+      "capacity_bytes": 4194304,
+      "risk_r04_cost_down_option_bytes": 3145728,
+      "features": ["byte_write_mask", "deep_sleep_retention_slp", "mbist_mux", "row_col_redundancy_repair"]
+    },
+    {
+      "hierarchy": "u_rv32imc_sched_uc/u_rv32_itcm_16kb_and_dtcm_16kb",
+      "power_domain": "PD_TOP",
+      "type": "SP_1RW_HS",
+      "words": 4096,
+      "bits": 32,
+      "instances": 2,
+      "capacity_bytes": 32768,
+      "features": ["byte_write_mask", "wfi_light_sleep_slp", "mbist_mux", "row_col_redundancy_repair"]
+    }
+  ]
+}

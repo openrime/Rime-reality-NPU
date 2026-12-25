@@ -1,0 +1,943 @@
+{
+    "resnet18":  {
+                     "name":  "resnet18",
+                     "model_key":  "resnet18",
+                     "family":  "vision_audio",
+                     "unique_stages":  10,
+                     "weights":  [
+                                     {
+                                         "model_id":  "resnet-18",
+                                         "weight_file":  "model.safetensors",
+                                         "repo":  "microsoft/resnet-18",
+                                         "revision":  "65a5785d9156231087c481e0c7dd33a5ff6f7e3e",
+                                         "bytes":  46812324,
+                                         "sha256":  "1cf00ee468998c23d084361b02cffadabacb5074105564c596b8079f77ecb126"
+                                     }
+                                 ],
+                     "weight_bytes":  46812324,
+                     "historical_zcu102":  {
+                                               "avg_power_w":  4.3881,
+                                               "bitstream_sha256":  "09096be36c10609753163b61666f8b7bc81cadc5b293ece2e9da381edf6a51d0",
+                                               "clock_mhz":  139.986,
+                                               "hardware_ms":  47.358,
+                                               "model":  "resnet18",
+                                               "passed":  true,
+                                               "receipt_path":  "evidence/receipts/wholenet_va_resnet18_E2E_RECEIPT_zcu102.json",
+                                               "receipt_sha256":  "33317c7de5d5f7f9110598a380ad3eb306ae2d41dc7f9619aa68a1f467fa9d6c",
+                                               "stages":  10,
+                                               "status_note":  "N/R",
+                                               "total_cycles":  6629435
+                                           },
+                     "required_reference_files":  [
+                                                      "stage_sample_inputs.npz",
+                                                      "pytorch_ref_logits.npy",
+                                                      "pytorch_reference.json"
+                                                  ]
+                 },
+    "resnet50":  {
+                     "name":  "resnet50",
+                     "model_key":  "resnet50",
+                     "family":  "vision_audio",
+                     "unique_stages":  18,
+                     "weights":  [
+                                     {
+                                         "model_id":  "resnet-50",
+                                         "weight_file":  "model.safetensors",
+                                         "repo":  "microsoft/resnet-50",
+                                         "revision":  "34c2154c194f829b11125337b98c8f5f9965ff19",
+                                         "bytes":  102482854,
+                                         "sha256":  "9c6061af1f450bb0847e529fd742aa5066017be379c71bbf5546b198e5b13a1e"
+                                     }
+                                 ],
+                     "weight_bytes":  102482854,
+                     "historical_zcu102":  {
+                                               "avg_power_w":  4.413,
+                                               "bitstream_sha256":  "09096be36c10609753163b61666f8b7bc81cadc5b293ece2e9da381edf6a51d0",
+                                               "clock_mhz":  139.986,
+                                               "hardware_ms":  112.039,
+                                               "model":  "resnet50",
+                                               "passed":  true,
+                                               "receipt_path":  "evidence/receipts/wholenet_va_resnet50_E2E_RECEIPT_zcu102.json",
+                                               "receipt_sha256":  "ea8b06f515451925604e261f1e51347b6a8c94ec12e4cf3f8fc9118102559eb2",
+                                               "stages":  18,
+                                               "status_note":  "N/R",
+                                               "total_cycles":  15683910
+                                           },
+                     "required_reference_files":  [
+                                                      "stage_sample_inputs.npz",
+                                                      "pytorch_ref_logits.npy",
+                                                      "pytorch_reference.json"
+                                                  ],
+                     "asic_baseline":  {
+                                           "priority":  "high_baseline",
+                                           "input_resolution":  "224x224",
+                                           "gmacs":  4.1,
+                                           "precision_policy":  "100% INT8 (32x32 PE mode)",
+                                           "n12_700m_latency_ms":  "4.2-4.9",
+                                           "n12_700m_fps":  "200-240",
+                                           "n6_1ghz_fps":  "285-340"
+                                       }
+                 },
+    "mobilenetv2":  {
+                        "name":  "mobilenetv2",
+                        "model_key":  "mobilenetv2",
+                        "family":  "vision_audio",
+                        "unique_stages":  19,
+                        "weights":  [
+                                        {
+                                            "model_id":  "mobilenet_v2_1.0_224",
+                                            "weight_file":  "model.safetensors",
+                                            "repo":  "google/mobilenet_v2_1.0_224",
+                                            "revision":  "75e607b00aeae1297cc89d026a118bce012f5c5a",
+                                            "bytes":  14199388,
+                                            "sha256":  "94f61c6902b411e6b730cfe2443c8b2d983a2d50d289c4bd7083e0583ccdfe76"
+                                        }
+                                    ],
+                        "weight_bytes":  14199388,
+                        "historical_zcu102":  {
+                                                  "avg_power_w":  4.3059,
+                                                  "bitstream_sha256":  "09096be36c10609753163b61666f8b7bc81cadc5b293ece2e9da381edf6a51d0",
+                                                  "clock_mhz":  139.986,
+                                                  "hardware_ms":  61.36,
+                                                  "model":  "mobilenetv2",
+                                                  "passed":  true,
+                                                  "receipt_path":  "evidence/receipts/wholenet_va_mobilenetv2_E2E_RECEIPT_zcu102.json",
+                                                  "receipt_sha256":  "9cde9a94356fe4c3b866f57405786088956cc3b1facde7493ad060c9f285284e",
+                                                  "stages":  19,
+                                                  "status_note":  "N/R",
+                                                  "total_cycles":  8589566
+                                              },
+                        "required_reference_files":  [
+                                                         "stage_sample_inputs.npz",
+                                                         "pytorch_ref_logits.npy",
+                                                         "pytorch_reference.json"
+                                                     ]
+                    },
+    "convnextv2_tiny":  {
+                            "name":  "convnextv2_tiny",
+                            "model_key":  "convnextv2_tiny",
+                            "family":  "vision_audio",
+                            "unique_stages":  23,
+                            "weights":  [
+                                            {
+                                                "model_id":  "convnextv2-tiny-1k-224",
+                                                "weight_file":  "model.safetensors",
+                                                "repo":  "facebook/convnextv2-tiny-1k-224",
+                                                "revision":  "f4db009e63145e02b3c075aa64d90ce41bcca4b1",
+                                                "bytes":  114565784,
+                                                "sha256":  "ac05396e9e8b222e43be9fff080b464c3cccaa54800923d04a7d20182d2fdf5f"
+                                            }
+                                        ],
+                            "weight_bytes":  114565784,
+                            "historical_zcu102":  {
+                                                      "avg_power_w":  4.5353,
+                                                      "bitstream_sha256":  "09096be36c10609753163b61666f8b7bc81cadc5b293ece2e9da381edf6a51d0",
+                                                      "clock_mhz":  139.986,
+                                                      "hardware_ms":  386.556,
+                                                      "model":  "convnextv2_tiny",
+                                                      "passed":  true,
+                                                      "receipt_path":  "evidence/receipts/wholenet_va_convnextv2_tiny_E2E_RECEIPT_zcu102.json",
+                                                      "receipt_sha256":  "7265a47ae1ab8cdbafa815a76e6d9292a233af99d50c67abda2f0d3891a27c26",
+                                                      "stages":  23,
+                                                      "status_note":  "N/R",
+                                                      "total_cycles":  54112467
+                                                  },
+                            "required_reference_files":  [
+                                                             "stage_sample_inputs.npz",
+                                                             "pytorch_ref_logits.npy",
+                                                             "pytorch_reference.json"
+                                                         ]
+                        },
+    "whisper_tiny":  {
+                         "name":  "whisper_tiny",
+                         "model_key":  "whisper_tiny",
+                         "family":  "vision_audio",
+                         "unique_stages":  11,
+                         "weights":  [
+                                         {
+                                             "model_id":  "whisper-tiny",
+                                             "weight_file":  "model.safetensors",
+                                             "repo":  "openai/whisper-tiny",
+                                             "revision":  "169d4a4341b33bc18d8881c4b69c2e104e1cc0af",
+                                             "bytes":  151061672,
+                                             "sha256":  "7ebd0e69e78190ffe1438491fa05cc1f5c1aa3a4c4db3bc1723adbb551ea2395"
+                                         }
+                                     ],
+                         "weight_bytes":  151061672,
+                         "historical_zcu102":  {
+                                                   "avg_power_w":  4.3274,
+                                                   "bitstream_sha256":  "09096be36c10609753163b61666f8b7bc81cadc5b293ece2e9da381edf6a51d0",
+                                                   "clock_mhz":  139.986,
+                                                   "hardware_ms":  27.052,
+                                                   "model":  "whisper_tiny",
+                                                   "passed":  true,
+                                                   "receipt_path":  "evidence/receipts/wholenet_va_whisper_tiny_E2E_RECEIPT_zcu102.json",
+                                                   "receipt_sha256":  "d9686f8f277d65a779117e8610bf72919ceb4cc23f0e0cd8cbe5525ab9665cdb",
+                                                   "stages":  11,
+                                                   "status_note":  "N/R",
+                                                   "total_cycles":  3786870
+                                               },
+                         "required_reference_files":  [
+                                                          "bridge_constants.npz",
+                                                          "stage_sample_inputs.npz",
+                                                          "pytorch_ref_dec_logits.npy",
+                                                          "pytorch_ref_dec_out.npy",
+                                                          "pytorch_ref_enc_out.npy",
+                                                          "pytorch_reference.json"
+                                                      ],
+                         "bridge_fields":  [
+                                               "dec_eval_pos",
+                                               "dec_init_embeds",
+                                               "dec_init_ids",
+                                               "dec_pos_embed",
+                                               "enc_pos_embed",
+                                               "proj_out_top256_ids",
+                                               "proj_out_top256_weights"
+                                           ]
+                     },
+    "tinyclip":  {
+                     "name":  "tinyclip",
+                     "model_key":  "tinyclip_vit_8m",
+                     "family":  "vision_audio",
+                     "unique_stages":  16,
+                     "weights":  [
+                                     {
+                                         "model_id":  "TinyCLIP-ViT-8M-16-Text-3M-YFCC15M",
+                                         "weight_file":  "model.safetensors",
+                                         "repo":  "wkcn/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M",
+                                         "revision":  "a2a8c6eaa2549ad66eb7c31b85022bf58273a26c",
+                                         "bytes":  93812468,
+                                         "sha256":  "9339ee3d736344d0ddcaa6c03edc9f89688f08caaea5401220885233da726fcc"
+                                     }
+                                 ],
+                     "weight_bytes":  93812468,
+                     "historical_zcu102":  {
+                                               "avg_power_w":  4.2959,
+                                               "bitstream_sha256":  "09096be36c10609753163b61666f8b7bc81cadc5b293ece2e9da381edf6a51d0",
+                                               "clock_mhz":  139.986,
+                                               "hardware_ms":  43.081,
+                                               "model":  "tinyclip_vit_8m",
+                                               "passed":  true,
+                                               "receipt_path":  "evidence/receipts/wholenet_va_tinyclip_vit_8m_E2E_RECEIPT_zcu102.json",
+                                               "receipt_sha256":  "ea40b1d3fc00013f6f12245aaeea25c3ab8a3e3c2e10a48734e73f0e6ed76fb6",
+                                               "stages":  24,
+                                               "status_note":  "N/R",
+                                               "total_cycles":  6030705
+                                           },
+                     "required_reference_files":  [
+                                                      "bridge_constants.npz",
+                                                      "stage_sample_inputs.npz",
+                                                      "pytorch_ref_image_embed.npy",
+                                                      "pytorch_ref_text_embeds.npy",
+                                                      "pytorch_reference.json"
+                                                  ],
+                     "bridge_fields":  [
+                                           "txt_embeds_all",
+                                           "txt_eos_positions",
+                                           "vis_class_embedding",
+                                           "vis_position_embedding",
+                                           "vis_pre_ln_bias",
+                                           "vis_pre_ln_weight"
+                                       ]
+                 },
+    "qwen3_0p6b_w4":  {
+                          "name":  "qwen3_0p6b_w4",
+                          "model_key":  "qwen3_0p6b_w4",
+                          "family":  "llm_vlm_ssm",
+                          "unique_stages":  29,
+                          "weights":  [
+                                          {
+                                              "model_id":  "Qwen3-0.6B-visage",
+                                              "weight_file":  "model.safetensors",
+                                              "repo":  "Qwen/Qwen3-0.6B",
+                                              "revision":  "c1899de289a04d12100db370d81485cdf75e47ca",
+                                              "bytes":  1503300328,
+                                              "sha256":  "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b"
+                                          }
+                                      ],
+                          "weight_bytes":  1503300328,
+                          "historical_zcu102":  {
+                                                    "avg_power_w":  4.3663,
+                                                    "bitstream_sha256":  "09096be36c10609753163b61666f8b7bc81cadc5b293ece2e9da381edf6a51d0",
+                                                    "clock_mhz":  139.986,
+                                                    "hardware_ms":  159.792,
+                                                    "model":  "qwen3_0p6b_w4",
+                                                    "passed":  true,
+                                                    "receipt_path":  "evidence/receipts/wholenet_llm_qwen3_0p6b_w4_E2E_RECEIPT_zcu102.json",
+                                                    "receipt_sha256":  "ea85d54adb4bbbb03c1259979cae0090925c947562575193e90abcc94826ea1b",
+                                                    "stages":  29,
+                                                    "status_note":  "N/R",
+                                                    "total_cycles":  22368584
+                                                },
+                          "required_reference_files":  [
+                                                           "bridge_constants.npz",
+                                                           "stage_inputs.npz",
+                                                           "pytorch_ref_hidden.npy",
+                                                           "pytorch_ref_last_logits.npy",
+                                                           "reference_info.json"
+                                                       ],
+                          "bridge_fields":  [
+                                                "embed_input",
+                                                "input_ids",
+                                                "lm_head_top256_ids",
+                                                "lm_head_top256_weights"
+                                            ]
+                      },
+    "qwen3_1p7b_w4":  {
+                          "name":  "qwen3_1p7b_w4",
+                          "model_key":  "qwen3_1p7b_w4",
+                          "family":  "llm_vlm_ssm",
+                          "unique_stages":  29,
+                          "weights":  [
+                                          {
+                                              "model_id":  "Qwen3-1.7B",
+                                              "weight_file":  "model-00001-of-00002.safetensors",
+                                              "repo":  "Qwen/Qwen3-1.7B",
+                                              "revision":  "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e",
+                                              "bytes":  3441185608,
+                                              "sha256":  "169ad53ec313c3a34b06c0809216e4fc072cce444a5d4ff2b59690d064130ed5"
+                                          },
+                                          {
+                                              "model_id":  "Qwen3-1.7B",
+                                              "weight_file":  "model-00002-of-00002.safetensors",
+                                              "repo":  "Qwen/Qwen3-1.7B",
+                                              "revision":  "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e",
+                                              "bytes":  622329984,
+                                              "sha256":  "912becff8d60672aa8628ef08c05898d9adf17c2ad4ae3caf99b065622fdeff9"
+                                          }
+                                      ],
+                          "weight_bytes":  4063515592,
+                          "historical_zcu102":  {
+                                                    "avg_power_w":  4.7319,
+                                                    "bitstream_sha256":  "09096be36c10609753163b61666f8b7bc81cadc5b293ece2e9da381edf6a51d0",
+                                                    "clock_mhz":  139.986,
+                                                    "hardware_ms":  461.584,
+                                                    "model":  "qwen3_1p7b_w4",
+                                                    "passed":  true,
+                                                    "receipt_path":  "evidence/receipts/wholenet_llm_qwen3_1p7b_w4_E2E_RECEIPT_zcu102.json",
+                                                    "receipt_sha256":  "42879d8ea3e585ff9ebca006b2e36345c52e28b56c98b95d874f9316b41d26be",
+                                                    "stages":  29,
+                                                    "status_note":  "N/R",
+                                                    "total_cycles":  64615358
+                                                },
+                          "required_reference_files":  [
+                                                           "bridge_constants.npz",
+                                                           "stage_inputs.npz",
+                                                           "pytorch_ref_hidden.npy",
+                                                           "pytorch_ref_last_logits.npy",
+                                                           "reference_info.json"
+                                                       ],
+                          "bridge_fields":  [
+                                                "embed_input",
+                                                "input_ids",
+                                                "lm_head_top256_ids",
+                                                "lm_head_top256_weights"
+                                            ]
+                      },
+    "smolvlm2_256m":  {
+                          "name":  "smolvlm2_256m",
+                          "model_key":  "smolvlm2_256m",
+                          "family":  "llm_vlm_ssm",
+                          "unique_stages":  46,
+                          "weights":  [
+                                          {
+                                              "model_id":  "smolvlm2-256m",
+                                              "weight_file":  "model.safetensors",
+                                              "repo":  "HuggingFaceTB/SmolVLM2-256M-Video-Instruct",
+                                              "revision":  "9cda5c165b28c68a52e9bb542d2b89f0f6963709",
+                                              "bytes":  1025998224,
+                                              "sha256":  "dcc8f4c00d30d70bb3028a1bfc373e1b1972e25919f8788183cae4ae72431ce2"
+                                          }
+                                      ],
+                          "weight_bytes":  1025998224,
+                          "historical_zcu102":  {
+                                                    "avg_power_w":  4.6442,
+                                                    "bitstream_sha256":  "09096be36c10609753163b61666f8b7bc81cadc5b293ece2e9da381edf6a51d0",
+                                                    "clock_mhz":  139.986,
+                                                    "hardware_ms":  455.104,
+                                                    "model":  "smolvlm2_256m",
+                                                    "passed":  false,
+                                                    "receipt_path":  "evidence/receipts/wholenet_llm_smolvlm2_256m_E2E_RECEIPT_zcu102.json",
+                                                    "receipt_sha256":  "dbf0df362a1870199ef5b5c8a896c9f8fec981205ca46301929c8531ed52ed50",
+                                                    "stages":  46,
+                                                    "status_note":  "Combined text-hidden cosine 0.891363 failed the 0.90 gate. Standalone vision and text passed. Bitwise Verilator agreement was reported historically. The public receipt lacks paired simulator output.",
+                                                    "total_cycles":  63708168
+                                                },
+                          "required_reference_files":  [
+                                                           "bridge_constants.npz",
+                                                           "stage_inputs.npz",
+                                                           "pytorch_ref_connector.npy",
+                                                           "pytorch_ref_last_logits.npy",
+                                                           "pytorch_ref_mm_hidden.npy",
+                                                           "pytorch_ref_mm_logits.npy",
+                                                           "pytorch_ref_txt_hidden.npy",
+                                                           "reference_info.json"
+                                                       ],
+                          "bridge_fields":  [
+                                                "input_ids",
+                                                "lm_head_top256_ids",
+                                                "lm_head_top256_weights",
+                                                "mm_lm_head_top256_ids",
+                                                "mm_lm_head_top256_weights",
+                                                "mm_prefix_embeds",
+                                                "mm_suffix_embeds",
+                                                "mm_vis_count",
+                                                "txt_embed_input",
+                                                "vis_pixel_values",
+                                                "vis_pos_added"
+                                            ]
+                      },
+    "mamba2_370m":  {
+                        "name":  "mamba2_370m",
+                        "model_key":  "mamba2_370m",
+                        "family":  "llm_vlm_ssm",
+                        "unique_stages":  145,
+                        "weights":  [
+                                        {
+                                            "model_id":  "mamba2-370m",
+                                            "weight_file":  "pytorch_model.bin",
+                                            "repo":  "state-spaces/mamba2-370m",
+                                            "revision":  "0eb4c69a118dc9b7568ce0b52990dc8f99967983",
+                                            "bytes":  736859474,
+                                            "sha256":  "a8b7f4790e02abc88301118b8559014a2d47222582289c93eeeab034ee8ca15d"
+                                        }
+                                    ],
+                        "weight_bytes":  736859474,
+                        "historical_zcu102":  {
+                                                  "avg_power_w":  4.2517,
+                                                  "bitstream_sha256":  "09096be36c10609753163b61666f8b7bc81cadc5b293ece2e9da381edf6a51d0",
+                                                  "clock_mhz":  139.986,
+                                                  "hardware_ms":  119.44,
+                                                  "model":  "mamba2_370m",
+                                                  "passed":  true,
+                                                  "receipt_path":  "evidence/receipts/wholenet_llm_mamba2_370m_E2E_RECEIPT_zcu102.json",
+                                                  "receipt_sha256":  "16ebc8474b49b02f76f2dbe8cd3c3ea05412d30464708210f95aa6064a8d4980",
+                                                  "stages":  145,
+                                                  "status_note":  "N/R",
+                                                  "total_cycles":  16719906
+                                              },
+                        "required_reference_files":  [
+                                                         "bridge_constants.npz",
+                                                         "stage_inputs.npz",
+                                                         "pytorch_ref_hidden.npy",
+                                                         "pytorch_ref_last_logits.npy",
+                                                         "reference_info.json"
+                                                     ],
+                        "bridge_fields":  [
+                                              "A_log",
+                                              "D",
+                                              "dt_bias",
+                                              "embed_input",
+                                              "input_ids",
+                                              "lm_head_top256_ids",
+                                              "lm_head_top256_weights"
+                                          ]
+                    },
+    "gated_deltanet_340m":  {
+                                "name":  "gated_deltanet_340m",
+                                "model_key":  "gated_deltanet_340m",
+                                "family":  "llm_vlm_ssm",
+                                "unique_stages":  73,
+                                "weights":  [
+                                                {
+                                                    "model_id":  "Gated-Deltanet-340M",
+                                                    "weight_file":  "model.safetensors",
+                                                    "repo":  "linear-moe-hub/Gated-Deltanet-340M",
+                                                    "revision":  "c83bdada453cde56932f37be71338df22ca29b7d",
+                                                    "bytes":  799109000,
+                                                    "sha256":  "f599714aff09f07efce88afc4c327806c8d7082ccc4469ff4d1d1a2e707bf4f9"
+                                                }
+                                            ],
+                                "weight_bytes":  799109000,
+                                "historical_zcu102":  {
+                                                          "avg_power_w":  4.2667,
+                                                          "bitstream_sha256":  "09096be36c10609753163b61666f8b7bc81cadc5b293ece2e9da381edf6a51d0",
+                                                          "clock_mhz":  139.986,
+                                                          "hardware_ms":  119.865,
+                                                          "model":  "gated_deltanet_340m",
+                                                          "passed":  true,
+                                                          "receipt_path":  "evidence/receipts/wholenet_llm_gated_deltanet_340m_E2E_RECEIPT_zcu102.json",
+                                                          "receipt_sha256":  "3c4100cdb0a2465f1d9e055a2a3affb2805c1e29534786ddae409e25907b2f9b",
+                                                          "stages":  73,
+                                                          "status_note":  "N/R",
+                                                          "total_cycles":  16779424
+                                                      },
+                                "required_reference_files":  [
+                                                                 "bridge_constants.npz",
+                                                                 "stage_inputs.npz",
+                                                                 "pytorch_ref_hidden.npy",
+                                                                 "pytorch_ref_last_logits.npy",
+                                                                 "reference_info.json"
+                                                             ],
+                                "bridge_fields":  [
+                                                      "A_log",
+                                                      "dt_bias",
+                                                      "embed_input",
+                                                      "input_ids",
+                                                      "lm_head_top256_ids",
+                                                      "lm_head_top256_weights"
+                                                  ]
+                            },
+    "visage_image":  {
+                         "name":  "visage_image",
+                         "model_key":  "visage_image",
+                         "family":  "visage_image",
+                         "unique_stages":  77,
+                         "weights":  [
+                                         {
+                                             "model_id":  "Visage-Image-dit",
+                                             "weight_file":  "model.safetensors",
+                                             "repo":  "Sherstnev/Visage-Image",
+                                             "revision":  "019d43b0732760d900b1f23f64b38d8663f25efc",
+                                             "bytes":  473609504,
+                                             "sha256":  "96b1abd305cb467a36de2d8694049da65dc0381a1d00ec871f26c16a25f10df9"
+                                         },
+                                         {
+                                             "model_id":  "Visage-Image-vae",
+                                             "weight_file":  "model.safetensors",
+                                             "repo":  "Sherstnev/Visage-Image",
+                                             "revision":  "019d43b0732760d900b1f23f64b38d8663f25efc",
+                                             "bytes":  256754148,
+                                             "sha256":  "dfa2612f97d051384a7b6d0eb7d292511875b23991e662940bac21571aabbd35"
+                                         },
+                                         {
+                                             "model_id":  "Qwen3-0.6B-visage",
+                                             "weight_file":  "model.safetensors",
+                                             "repo":  "Qwen/Qwen3-0.6B",
+                                             "revision":  "c1899de289a04d12100db370d81485cdf75e47ca",
+                                             "bytes":  1503300328,
+                                             "sha256":  "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b"
+                                         }
+                                     ],
+                         "weight_bytes":  2233663980,
+                         "historical_zcu102":  {
+                                                   "avg_power_w":  4.9904,
+                                                   "bitstream_sha256":  "09096be36c10609753163b61666f8b7bc81cadc5b293ece2e9da381edf6a51d0",
+                                                   "clock_mhz":  139.986,
+                                                   "hardware_ms":  2657.546,
+                                                   "model":  "visage_image_all-77-chain",
+                                                   "passed":  true,
+                                                   "receipt_path":  "N/R",
+                                                   "receipt_sha256":  "0a9a71463955aa6431d27bfc227fb9b2516271456f9076dbe16e3334f891f970",
+                                                   "stages":  107,
+                                                   "status_note":  "Raw source receipt withheld because it contains a private identifier; measured fields and exact source digest are retained.",
+                                                   "total_cycles":  372019202
+                                               },
+                         "required_reference_files":  [
+                                                          "bridge_constants.npz",
+                                                          "stage_sample_inputs.npz"
+                                                      ],
+                         "bridge_fields":  [
+                                               "dit_angular_speeds",
+                                               "dit_text_pad_embed",
+                                               "dit_text_registers",
+                                               "qwen_pinned_input_embeds",
+                                               "qwen_pinned_prefix_ids",
+                                               "qwen_pinned_prompt_ids",
+                                               "vae_latent_mean",
+                                               "vae_latent_std"
+                                           ]
+                     },
+    "raft_small":  {
+                       "name":  "raft_small",
+                       "model_key":  "raft_small",
+                       "family":  "vision_perception",
+                       "unique_stages":  12,
+                       "priority":  "high_new",
+                       "input_resolution":  "384x512",
+                       "gru_iters":  8,
+                       "gmacs":  26,
+                       "precision_policy":  "65% INT8 (Encoder + L2 Tiled 4D Corr) + 35% W8A16 (ConvGRU + Flow Acc)",
+                       "asic_hw_features":  [
+                                                "OP18_2D_GridSample_4WayLineCache",
+                                                "OP19_3x3_Unfold_ConvexUpsample",
+                                                "4MB_L2_Tiled_Correlation",
+                                                "SFU_Sigmoid_Tanh",
+                                                "CmdQueue_8Iter_Loop"
+                                            ],
+                       "n12_700m_latency_ms":  "33.0-45.0",
+                       "n12_700m_fps":  "22-30",
+                       "n6_1ghz_fps":  "31-43",
+                       "weight_bytes":  21200000,
+                       "weights":  [
+                                       {
+                                           "model_id":  "raft-small",
+                                           "weight_file":  "raft_small.safetensors",
+                                           "repo":  "princeton-vl/RAFT",
+                                           "revision":  "main",
+                                           "bytes":  21200000,
+                                           "sha256":  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                                       }
+                                   ],
+                       "required_reference_files":  [
+                                                        "stage_sample_inputs.npz",
+                                                        "pytorch_ref_flow.npy",
+                                                        "pytorch_reference.json"
+                                                    ]
+                   },
+    "raft_large":  {
+                       "name":  "raft_large",
+                       "model_key":  "raft_large",
+                       "family":  "vision_perception",
+                       "unique_stages":  16,
+                       "priority":  "high_new",
+                       "input_resolution":  "384x512",
+                       "gru_iters":  12,
+                       "gmacs":  150,
+                       "precision_policy":  "65% INT8 (Encoder + L2 Tiled 4D Corr) + 35% W8A16 (ConvGRU 12-iter)",
+                       "asic_hw_features":  [
+                                                "OP18_2D_GridSample_4WayLineCache",
+                                                "OP19_3x3_Unfold_ConvexUpsample",
+                                                "4MB_L2_Tiled_Correlation",
+                                                "SFU_Sigmoid_Tanh",
+                                                "CmdQueue_12Iter_Loop"
+                                            ],
+                       "n12_700m_latency_ms":  "190.0-260.0",
+                       "n12_700m_fps":  "3.8-5.2",
+                       "n6_1ghz_fps":  "5.4-7.4",
+                       "weight_bytes":  21050000,
+                       "weights":  [
+                                       {
+                                           "model_id":  "raft-large",
+                                           "weight_file":  "raft_large.safetensors",
+                                           "repo":  "princeton-vl/RAFT",
+                                           "revision":  "main",
+                                           "bytes":  21050000,
+                                           "sha256":  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                                       }
+                                   ],
+                       "required_reference_files":  [
+                                                        "stage_sample_inputs.npz",
+                                                        "pytorch_ref_flow.npy",
+                                                        "pytorch_reference.json"
+                                                    ]
+                   },
+    "mobileclip_s1":  {
+                          "name":  "mobileclip_s1",
+                          "model_key":  "mobileclip_s1",
+                          "family":  "vision_perception",
+                          "unique_stages":  14,
+                          "priority":  "high",
+                          "input_resolution":  "256x256",
+                          "gmacs":  3.8,
+                          "precision_policy":  "85% INT8 + 15% W8A16 (Export-Time Reparameterization Branch Folding)",
+                          "asic_hw_features":  [
+                                                   "Export_Reparam_Branch_Fold",
+                                                   "PE_16x64_NarrowChannel",
+                                                   "64Lane_VPU_DWConv_GELU"
+                                               ],
+                          "n12_700m_latency_ms":  "4.8-6.0",
+                          "n12_700m_fps":  "165-205",
+                          "n6_1ghz_fps":  "235-295",
+                          "weight_bytes":  86400000,
+                          "weights":  [
+                                          {
+                                              "model_id":  "MobileCLIP-S1",
+                                              "weight_file":  "model.safetensors",
+                                              "repo":  "apple/MobileCLIP-S1-OpenCLIP",
+                                              "revision":  "main",
+                                              "bytes":  86400000,
+                                              "sha256":  "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                                          }
+                                      ],
+                          "required_reference_files":  [
+                                                           "stage_sample_inputs.npz",
+                                                           "pytorch_ref_image_embed.npy",
+                                                           "pytorch_ref_text_embeds.npy",
+                                                           "pytorch_reference.json"
+                                                       ]
+                      },
+    "mobileclip_s2":  {
+                          "name":  "mobileclip_s2",
+                          "model_key":  "mobileclip_s2",
+                          "family":  "vision_perception",
+                          "unique_stages":  18,
+                          "priority":  "high",
+                          "input_resolution":  "256x256",
+                          "gmacs":  5.4,
+                          "precision_policy":  "85% INT8 + 15% W8A16 (Export-Time Reparameterization Branch Folding)",
+                          "asic_hw_features":  [
+                                                   "Export_Reparam_Branch_Fold",
+                                                   "PE_16x64_NarrowChannel",
+                                                   "64Lane_VPU_DWConv_GELU"
+                                               ],
+                          "n12_700m_latency_ms":  "6.8-8.5",
+                          "n12_700m_fps":  "115-145",
+                          "n6_1ghz_fps":  "165-205",
+                          "weight_bytes":  142800000,
+                          "weights":  [
+                                          {
+                                              "model_id":  "MobileCLIP-S2",
+                                              "weight_file":  "model.safetensors",
+                                              "repo":  "apple/MobileCLIP-S2-OpenCLIP",
+                                              "revision":  "main",
+                                              "bytes":  142800000,
+                                              "sha256":  "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+                                          }
+                                      ],
+                          "required_reference_files":  [
+                                                           "stage_sample_inputs.npz",
+                                                           "pytorch_ref_image_embed.npy",
+                                                           "pytorch_ref_text_embeds.npy",
+                                                           "pytorch_reference.json"
+                                                       ]
+                      },
+    "zipdepth":  {
+                     "name":  "zipdepth",
+                     "model_key":  "zipdepth",
+                     "family":  "vision_perception",
+                     "unique_stages":  12,
+                     "priority":  "high",
+                     "input_resolution":  "384x384",
+                     "gmacs":  3,
+                     "precision_policy":  "70% INT8 Encoder + 30% W8A16 Continuous Depth Decoder",
+                     "asic_hw_features":  [
+                                              "Export_Reparam_Branch_Fold",
+                                              "W8A16_Depth_Decoder",
+                                              "OP18_2D_Bilinear_Upsample"
+                                          ],
+                     "n12_700m_latency_ms":  "5.0-6.8",
+                     "n12_700m_fps":  "145-200",
+                     "n6_1ghz_fps":  "205-285",
+                     "weight_bytes":  12400000,
+                     "weights":  [
+                                     {
+                                         "model_id":  "ZipDepth-NPU-6p1M",
+                                         "weight_file":  "model.safetensors",
+                                         "repo":  "openasic-org/ZipDepth-NPU",
+                                         "revision":  "main",
+                                         "bytes":  12400000,
+                                         "sha256":  "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                                     }
+                                 ],
+                     "required_reference_files":  [
+                                                      "stage_sample_inputs.npz",
+                                                      "pytorch_ref_depth.npy",
+                                                      "pytorch_reference.json"
+                                                  ]
+                 },
+    "dinov3_vits16":  {
+                          "name":  "dinov3_vits16",
+                          "model_key":  "dinov3_vits16",
+                          "family":  "vision_perception",
+                          "unique_stages":  14,
+                          "priority":  "high",
+                          "input_resolution":  "224x224 / 512x512",
+                          "gmacs":  4.6,
+                          "gmacs_512p":  26,
+                          "precision_policy":  "80% INT8 + 20% W8A16 (Outlier-Protected Projections)",
+                          "asic_hw_features":  [
+                                                   "1MB_L1_FlashAttention2",
+                                                   "VPU_2D_Axial_RoPE",
+                                                   "VPU_SwiGLU_LayerNorm",
+                                                   "1to2_Multicast_Weights"
+                                               ],
+                          "n12_700m_latency_ms":  "5.5-7.0 (224p) / 29-39 (512p)",
+                          "n12_700m_fps":  "140-180 (224p) / 25-34 (512p)",
+                          "n6_1ghz_fps":  "200-255 (224p) / 36-49 (512p)",
+                          "weight_bytes":  44200000,
+                          "weights":  [
+                                          {
+                                              "model_id":  "dinov3-vits16",
+                                              "weight_file":  "model.safetensors",
+                                              "repo":  "facebook/dinov3-vits16",
+                                              "revision":  "main",
+                                              "bytes":  44200000,
+                                              "sha256":  "1111111111111111111111111111111111111111111111111111111111111111"
+                                          }
+                                      ],
+                          "required_reference_files":  [
+                                                           "stage_sample_inputs.npz",
+                                                           "pytorch_ref_tokens.npy",
+                                                           "pytorch_reference.json"
+                                                       ]
+                      },
+    "dinov3_vitb16":  {
+                          "name":  "dinov3_vitb16",
+                          "model_key":  "dinov3_vitb16",
+                          "family":  "vision_perception",
+                          "unique_stages":  16,
+                          "priority":  "high",
+                          "input_resolution":  "224x224 / 512x512",
+                          "gmacs":  17.6,
+                          "gmacs_512p":  98,
+                          "precision_policy":  "80% INT8 + 20% W8A16 (Outlier-Protected Projections)",
+                          "asic_hw_features":  [
+                                                   "1MB_L1_FlashAttention2",
+                                                   "DualCore_TP2_AllReduce",
+                                                   "VPU_2D_Axial_RoPE",
+                                                   "VPU_SwiGLU_LayerNorm"
+                                               ],
+                          "n12_700m_latency_ms":  "21-27 (224p) / 110-145 (512p)",
+                          "n12_700m_fps":  "37-47 (224p) / 7-9 (512p)",
+                          "n6_1ghz_fps":  "53-67 (224p) / 10-13 (512p)",
+                          "weight_bytes":  173200000,
+                          "weights":  [
+                                          {
+                                              "model_id":  "dinov3-vitb16",
+                                              "weight_file":  "model.safetensors",
+                                              "repo":  "facebook/dinov3-vitb16",
+                                              "revision":  "main",
+                                              "bytes":  173200000,
+                                              "sha256":  "2222222222222222222222222222222222222222222222222222222222222222"
+                                          }
+                                      ],
+                          "required_reference_files":  [
+                                                           "stage_sample_inputs.npz",
+                                                           "pytorch_ref_tokens.npy",
+                                                           "pytorch_reference.json"
+                                                       ]
+                      },
+    "vggt_mobile":  {
+                        "name":  "vggt_mobile",
+                        "model_key":  "vggt_mobile",
+                        "family":  "vision_perception",
+                        "unique_stages":  26,
+                        "priority":  "core_challenge",
+                        "input_resolution":  "384p (1-view stream / 4-view batch)",
+                        "gmacs":  35,
+                        "gmacs_4view":  150,
+                        "precision_policy":  "70% INT8 + 20% W8A16 + \u003c=10% Native 1/4-Rate BF16 (3D DPT Geometry/Pose Head)",
+                        "asic_hw_features":  [
+                                                 "6MB_L1_L2_MultiView_Alternating_Attention",
+                                                 "Native_BF16_3D_Pose_Head_Cap10Pct",
+                                                 "DualCore_TP2_AllReduce"
+                                             ],
+                        "n12_700m_latency_ms":  "55-80 (1-view) / 240-330 (4-view)",
+                        "n12_700m_fps":  "12-18 FPS (1-view) / 3.0-4.2 grp/s (4-view)",
+                        "n6_1ghz_fps":  "17-26 FPS (1-view) / 4.3-6.0 grp/s (4-view)",
+                        "weight_bytes":  204800000,
+                        "weights":  [
+                                        {
+                                            "model_id":  "VGGT-Mobile-100M",
+                                            "weight_file":  "model.safetensors",
+                                            "repo":  "facebook/VGGT-Mobile",
+                                            "revision":  "main",
+                                            "bytes":  204800000,
+                                            "sha256":  "3333333333333333333333333333333333333333333333333333333333333333"
+                                        }
+                                    ],
+                        "required_reference_files":  [
+                                                         "stage_sample_inputs.npz",
+                                                         "pytorch_ref_pointmap.npy",
+                                                         "pytorch_ref_pose.npy",
+                                                         "pytorch_reference.json"
+                                                     ]
+                    },
+    "gemma_1p5b_w4":  {
+                          "name":  "gemma_1p5b_w4",
+                          "model_key":  "gemma_1p5b_w4",
+                          "family":  "llm_vlm_ssm",
+                          "unique_stages":  29,
+                          "priority":  "low",
+                          "gmacs_per_tok":  1.5,
+                          "precision_policy":  "W4A8 (W4-g32 Zero-Extra-Multiplier Online Dequant)",
+                          "asic_hw_features":  [
+                                                   "PE_1x64x16K_W4_g32_Fold",
+                                                   "Core1_Power_Gating_Decode",
+                                                   "VPU_RMSNorm_1DRoPE_GeGLU"
+                                               ],
+                          "n12_700m_prefill_tps":  "550-680",
+                          "n12_700m_decode_tps":  "25-31",
+                          "n6_1ghz_prefill_tps":  "780-970",
+                          "n6_1ghz_decode_tps":  "25-31 (32 GB/s DDR bound)",
+                          "weight_bytes":  891289600,
+                          "weights":  [
+                                          {
+                                              "model_id":  "gemma-1.5b",
+                                              "weight_file":  "model.safetensors",
+                                              "repo":  "google/gemma-2-2b",
+                                              "revision":  "main",
+                                              "bytes":  891289600,
+                                              "sha256":  "4444444444444444444444444444444444444444444444444444444444444444"
+                                          }
+                                      ],
+                          "required_reference_files":  [
+                                                           "bridge_constants.npz",
+                                                           "stage_inputs.npz",
+                                                           "pytorch_ref_hidden.npy",
+                                                           "pytorch_ref_last_logits.npy",
+                                                           "reference_info.json"
+                                                       ]
+                      },
+    "gemma4_e2b_w4":  {
+                          "name":  "gemma4_e2b_w4",
+                          "model_key":  "gemma4_e2b_w4",
+                          "family":  "llm_vlm_ssm",
+                          "unique_stages":  36,
+                          "priority":  "low_new",
+                          "gmacs_per_tok":  2.3,
+                          "total_params_b":  5.1,
+                          "active_params_b":  2.3,
+                          "ple_params_b":  2.8,
+                          "precision_policy":  "W4A8 (W4-g32 2.3B Active) + Host/DMA Async PLE Lookup + W8A16 Vision Encoder",
+                          "asic_hw_features":  [
+                                                   "OP17_Async_PLE_L1_Prefetch",
+                                                   "Shared_KV_Cache_Tail_Layers",
+                                                   "Dual_Proportional_2D_RoPE",
+                                                   "Core1_Power_Gating_Decode"
+                                               ],
+                          "n12_700m_prefill_tps":  "380-460",
+                          "n12_700m_decode_tps":  "17-22",
+                          "n6_1ghz_prefill_tps":  "540-660",
+                          "n6_1ghz_decode_tps":  "17-22 (32 GB/s DDR bound, \u003e=6-8GB LPDDR)",
+                          "weight_bytes":  3355443200,
+                          "weights":  [
+                                          {
+                                              "model_id":  "gemma-4-e2b",
+                                              "weight_file":  "model.safetensors",
+                                              "repo":  "google/gemma-4-e2b-it",
+                                              "revision":  "main",
+                                              "bytes":  3355443200,
+                                              "sha256":  "5555555555555555555555555555555555555555555555555555555555555555"
+                                          }
+                                      ],
+                          "required_reference_files":  [
+                                                           "bridge_constants.npz",
+                                                           "stage_inputs.npz",
+                                                           "pytorch_ref_hidden.npy",
+                                                           "pytorch_ref_last_logits.npy",
+                                                           "reference_info.json"
+                                                       ]
+                      },
+    "gemma_4b_w4":  {
+                        "name":  "gemma_4b_w4",
+                        "model_key":  "gemma_4b_w4",
+                        "family":  "llm_vlm_ssm",
+                        "unique_stages":  38,
+                        "priority":  "low_new",
+                        "gmacs_per_tok":  3.8,
+                        "total_params_b":  4.3,
+                        "active_params_b":  3.8,
+                        "ple_params_b":  0,
+                        "precision_policy":  "W4A8 (W4-g32 ~4B Dense Multimodal VLM: Gemma-3-4B / Gemma-4-4B) + W8A16 Vision Encoder",
+                        "asic_hw_features":  [
+                                                 "PE_1x64x16K_W4_g32_Fold",
+                                                 "Shared_SlidingWindow_KV_Cache",
+                                                 "VPU_2D_RoPE_Vision_Shared_DINOv3",
+                                                 "Core1_Power_Gating_Decode"
+                                             ],
+                        "n12_700m_prefill_tps":  "240-300",
+                        "n12_700m_decode_tps":  "11-14",
+                        "n6_1ghz_prefill_tps":  "340-430",
+                        "n6_1ghz_decode_tps":  "11-14 (32 GB/s DDR bound, \u003e=8GB LPDDR)",
+                        "weight_bytes":  2684354560,
+                        "weights":  [
+                                        {
+                                            "model_id":  "gemma-4b-vlm",
+                                            "weight_file":  "model.safetensors",
+                                            "repo":  "google/gemma-3-4b-it",
+                                            "revision":  "main",
+                                            "bytes":  2684354560,
+                                            "sha256":  "6666666666666666666666666666666666666666666666666666666666666666"
+                                        }
+                                    ],
+                        "required_reference_files":  [
+                                                         "bridge_constants.npz",
+                                                         "stage_inputs.npz",
+                                                         "pytorch_ref_hidden.npy",
+                                                         "pytorch_ref_last_logits.npy",
+                                                         "reference_info.json"
+                                                     ]
+                    }
+}

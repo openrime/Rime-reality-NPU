@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+.venv/
+
+# C / C++ Runtime & RV32 Firmware
+runtime/build/
+runtime/firmware/build/
+*.o
+*.a
+*.so
+
+# Simulation & FPGA builds
+rtl/sim/obj_dir/
+*.vcd
+*.fst
+*.jou
+*.log
+*.str
+*.dcp
+*.bit
+*.bit.bin
+*.dtbo
+.Xil/
+
+# Downloaded packs, model_eval caches & local runs
+prebuilt_packs/
+opennpu-results/
+model_eval/datasets_cache/
+model_eval/work/
+fpga/zcu102/fixtures/smoke_high_ddr/image.bin
+work_*/
+.tmp_work/
+.DS_Store

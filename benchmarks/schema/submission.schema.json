@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenNPU ZCU102 Pareto Benchmark Submission v1",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "design_name",
+    "organization",
+    "board",
+    "fpga_part",
+    "evidence_tier",
+    "single_bitstream_general",
+    "model_families_supported",
+    "workload",
+    "family",
+    "precision",
+    "scope_type",
+    "clock_mhz",
+    "throughput_value",
+    "throughput_unit",
+    "latency_ms",
+    "resources"
+  ],
+  "properties": {
+    "schema_version": { "const": "opennpu.benchmark.v1" },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{2,64}$" },
+    "design_name": { "type": "string", "minLength": 2, "maxLength": 80 },
+    "organization": { "type": "string", "minLength": 2, "maxLength": 100 },
+    "board": { "type": "string", "minLength": 2, "maxLength": 40 },
+    "fpga_part": { "type": "string", "minLength": 4, "maxLength": 40 },
+    "evidence_tier": { "enum": ["Tier-1", "Tier-2", "Tier-3", "Tier-4"] },
+    "single_bitstream_general": { "type": "boolean" },
+    "model_families_supported": { "type": "integer", "minimum": 1, "maximum": 32 },
+    "workload": { "type": "string", "minLength": 2, "maxLength": 100 },
+    "family": { "enum": ["LLM W4", "LLM INT8", "CNN", "ViT/Audio", "VLM", "SSM W4", "Diffusion", "Multi-Family"] },
+    "precision": { "type": "string", "minLength": 2, "maxLength": 32 },
+    "scope_type": { "enum": ["whole_network_silicon", "kernel_layer_projection", "published_literature"] },
+    "clock_mhz": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
+    "throughput_value": { "type": "number", "exclusiveMinimum": 0 },
+    "throughput_unit": { "enum": ["tok/s", "nodes/s", "FPS", "img/min"] },
+    "latency_ms": { "type": "number", "exclusiveMinimum": 0 },
+    "board_power_w": { "type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 500 },
+    "resources": {
+      "type": "object",
+      "required": ["lut", "bram36", "dsp"],
+      "properties": {
+        "lut": { "type": "integer", "minimum": 1, "maximum": 274080 },
+        "bram36": { "type": "number", "minimum": 0, "maximum": 912 },
+        "dsp": { "type": "integer", "minimum": 0, "maximum": 2520 }
+      }
+    },
+    "receipt_path": { "type": ["string", "null"] },
+    "receipt_sha256": { "type": ["string", "null"] },
+    "receipt_recompute": { "type": ["object", "null"] },
+    "source_url": { "type": ["string", "null"] },
+    "repro_command": { "type": ["string", "null"] },
+    "citation": { "type": ["string", "null"] },
+    "notes": { "type": "string", "maxLength": 400 }
+  }
+}

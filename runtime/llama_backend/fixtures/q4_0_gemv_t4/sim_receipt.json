@@ -1,0 +1,169 @@
+{
+  "name": "q4_0_gemv_t4",
+  "passed": true,
+  "kind": "q4_0_decode_gemv",
+  "shape": {
+    "m": 4,
+    "k": 512,
+    "n": 256
+  },
+  "rtl_bin_sha256": "9685a535c61c279d094da150230accf6fa1281f6793a506949094fab22f87303",
+  "compiler_commit": "5dade8d5331c6ae9ae2b521f73b1a0abd5f41b39",
+  "zero_loss_injected_chunks": 1,
+  "w4_dma_pe_provenance": {
+    "weight.q4_0": [
+      {
+        "col_start": 0,
+        "chunk_n": 256,
+        "ddr_offset": 266240,
+        "bytes": 73728,
+        "chunk_sha256": "eb097c6941b8a3904f69704ba1a83e63612866768cf9727ddb3c641d83b2a8ce",
+        "page": 0,
+        "dma_rec_idx": 1,
+        "dma_cmd": "E2(DMA)#2:OP4",
+        "sram_bank": "W0",
+        "sram_offset": 0,
+        "pe_rec_idx": 2,
+        "pe_cmd": "E0(PE)#1:OP2",
+        "pe_flags": "0x1910"
+      }
+    ]
+  },
+  "sim": {
+    "cycles": 2955,
+    "verilator_returncode": 0,
+    "hw_status": 0,
+    "hw_fatal": 0,
+    "terminal": {
+      "tag": 17921,
+      "pages": 1,
+      "records": 4,
+      "status": 0,
+      "expected_status": 0,
+      "fatal": 0,
+      "aw": 19,
+      "b": 19,
+      "irq_clear": 1,
+      "capture": 1
+    },
+    "fetch_bytes": 77824,
+    "counters": {
+      "cycles": 2955,
+      "pe": 1024,
+      "comp": 0,
+      "dma": 1283,
+      "pe_comp": 0,
+      "triple": 0,
+      "written": 256,
+      "b_count": 19,
+      "pack_rd": 0,
+      "pack_wr": 0,
+      "pack_cycles": 0,
+      "pack_pe": 0,
+      "hp_read_beats": 4864,
+      "pe_dma": 0,
+      "comp_dma": 0,
+      "comp_math": 0,
+      "pe_comp_math": 0,
+      "comp_math_dma": 0,
+      "triple_math": 0,
+      "exp_requests": 0,
+      "reciprocal_requests": 0,
+      "rsqrt_requests": 0,
+      "erf_requests": 0,
+      "dpb1_4way_cmds": 0,
+      "morph_pe": 1024,
+      "vpu": 0,
+      "morph_mat": 2048,
+      "vpu_dual": 0,
+      "vpu_inst": 0,
+      "vpu_run": 0,
+      "vpu_lvt_wb": 0,
+      "vpu_lfold": 0,
+      "vpu_chain_v": 0
+    },
+    "r_delay": 16,
+    "b_delay": 12,
+    "output_dtype": "fp32",
+    "out_bytes": 4096,
+    "out_sha256": "baf788eb4f6743ccb7de86b097de48cb2529d02238a2280b368bcbe9a49017cb"
+  },
+  "accuracy_tolerances": {
+    "min_cos_sim": 0.999,
+    "max_rel_l2": 0.01
+  },
+  "accuracy_vs_exact_ggml_q4_0_fp32": {
+    "shape": [
+      4,
+      256
+    ],
+    "cos_sim": 0.99999711,
+    "cos_sim_raw": 0.9999971149701447,
+    "rel_l2": 0.002402161,
+    "rel_l2_raw": 0.002402161186494642,
+    "max_abs": 0.01056691,
+    "max_abs_raw": 0.010566905490122736,
+    "nan_inf": false
+  },
+  "accuracy_vs_w4_bf16_wire_fp32": {
+    "shape": [
+      4,
+      256
+    ],
+    "cos_sim": 0.99999904,
+    "cos_sim_raw": 0.99999903750746,
+    "rel_l2": 0.001387457,
+    "rel_l2_raw": 0.001387456651582908,
+    "max_abs": 0.007794678,
+    "max_abs_raw": 0.007794678211212158,
+    "nan_inf": false
+  },
+  "files": {
+    "gguf_input.gguf": {
+      "bytes": 74080,
+      "sha256": "3a0f30b33996a4dcaaff4224c9f177b6d9587733e225ece739d247e05fa09f79"
+    },
+    "image.bin": {
+      "bytes": 344064,
+      "sha256": "15e8513a538615f0ae447a7c666c2f81df0e15e3a33a2a286b950bfe2d0e4ba0"
+    },
+    "task.json": {
+      "bytes": 740,
+      "sha256": "165847f07596a4598539f9e66414d9457c6b3e9407245efb75b7d48a87d0b018"
+    },
+    "x_in_f32.bin": {
+      "bytes": 8192,
+      "sha256": "3c6900188306e523b6f331e699c766ec603ab201bb318aaa0fcdd05828d2e56d"
+    },
+    "q4_0_raw.bin": {
+      "bytes": 73728,
+      "sha256": "74b692b2c66c9e0cb67eef9e9012f77a8d0336d9423aaaa8789aebab0015eb1b"
+    },
+    "w4_repacked_golden.bin": {
+      "bytes": 73728,
+      "sha256": "eb097c6941b8a3904f69704ba1a83e63612866768cf9727ddb3c641d83b2a8ce"
+    },
+    "expected_out.bin": {
+      "bytes": 4096,
+      "sha256": "baf788eb4f6743ccb7de86b097de48cb2529d02238a2280b368bcbe9a49017cb"
+    },
+    "q4_0_fp32_ref.npy": {
+      "bytes": 4224,
+      "sha256": "de90736bfa2e443972ebce059f7e00cfda72b2694a7dbab2a7b6dbbf6ec52a8d"
+    }
+  },
+  "provenance": "Reference RTL simulation of the packaged image. Metadata was normalized for distribution.",
+  "source_receipt_sha256": "20fca8429e7f6b166d5321e43990b983ee0163a492741d6cc662005b39cee94e",
+  "source_task_sha256": "50d3e48437d0bba4993c7da5e150e8f4ae0dfec9cee1586f6e740ab2375aa070",
+  "source_gguf_sha256": "399136cca5dce0e3e4ea84dec2a4895011fc333ce64874a19a58e77a7b2933e1",
+  "source_symmem": {
+    "passed": true,
+    "records": 4,
+    "pages": 1,
+    "warnings": 0,
+    "input_image_sha256": "15e8513a538615f0ae447a7c666c2f81df0e15e3a33a2a286b950bfe2d0e4ba0",
+    "input_task_sha256": "50d3e48437d0bba4993c7da5e150e8f4ae0dfec9cee1586f6e740ab2375aa070",
+    "verifier_sha256": "cfc02285b41ec23a5b9a294a09337170a01ce9338b7261bd9a2ac6a57770649b",
+    "compiler_imports": 0
+  }
+}

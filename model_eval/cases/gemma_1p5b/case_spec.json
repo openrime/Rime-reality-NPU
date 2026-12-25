@@ -1,0 +1,25 @@
+{
+  "case_id": "gemma_1p5b",
+  "title": "Gemma-1.5B Compact On-Device LLM W4-g32 Vector-Fold & LPDDR Bandwidth Efficiency Evaluation",
+  "model_family": "Gemma-1.5B",
+  "recipes": [
+    "gemma_1p5b_w4"
+  ],
+  "priority": "Low",
+  "category": "Compact_On_Device_LLM",
+  "input_resolution": [
+    1,
+    512,
+    1536
+  ],
+  "total_gmacs": 1.5,
+  "precision_mix": {
+    "int8": 1.0,
+    "w8a16": 0.0,
+    "bf16": 0.0
+  },
+  "pass_thresholds": {
+    "min_w4g32_top1_agreement": 0.94,
+    "min_decode_tok_per_s": 25.0
+  }
+}

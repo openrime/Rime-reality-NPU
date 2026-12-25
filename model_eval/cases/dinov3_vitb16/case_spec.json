@@ -1,0 +1,27 @@
+{
+  "case_id": "dinov3_vitb16",
+  "title": "DINOv3 ViT-B/16 (224p / 512p) Dual-Core TP=2 Shared-L2 Atomic All-Reduce Scaling Evaluation",
+  "model_family": "DINOv3 ViT-B/16",
+  "recipes": [
+    "dinov3_vitb16"
+  ],
+  "priority": "High",
+  "category": "Dense_Vision_Foundation_ViT_Base",
+  "input_resolution": [
+    1,
+    3,
+    224,
+    224
+  ],
+  "total_gmacs": 17.6,
+  "precision_mix": {
+    "int8": 0.8,
+    "w8a16": 0.2,
+    "bf16": 0.0
+  },
+  "pass_thresholds": {
+    "min_tp2_cosine": 0.998,
+    "min_n12_224p_fps": 37.0,
+    "min_n12_512p_fps": 7.0
+  }
+}

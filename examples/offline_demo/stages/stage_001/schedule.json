@@ -1,0 +1,154 @@
+{
+  "weight_quant": "bf16",
+  "v9_precision": "bf16",
+  "hw_profile": "opennpu_v1",
+  "host_cpu_fallback_used": false,
+  "schedule_mode": "s5",
+  "matrix": {
+    "contract_version": "coupled_matrix_isa_contract_v1.0",
+    "v9_strip_legacy": true,
+    "precision_mode": "bf16",
+    "v9_opt_level": 2,
+    "use_vstream": true,
+    "hybrid_cost_select": false,
+    "device_cross_page_planner": {
+      "cross_page_w_dedup_ops": 0,
+      "cross_page_w_dedup_bytes": 0,
+      "static_x_param_dedup_ops": 0,
+      "static_x_param_dedup_bytes": 0,
+      "zero_copy_op4_elided": 0,
+      "zero_copy_op4_bytes_saved": 0,
+      "zero_copy_op5_elided": 0,
+      "zero_copy_op5_bytes_saved": 0,
+      "cross_page_w_prefetched_ops": 0,
+      "cross_page_w_prefetched_bytes": 0,
+      "cross_page_symbolic_proved": true
+    },
+    "op2_morph_pe_upgraded": 0,
+    "op2_m1_fold_count": 0,
+    "hw_profile": "opennpu_v1",
+    "ddr4_op4_fusion": {
+      "op4_fused_pairs": 0,
+      "op4_reqs_before": 1,
+      "op4_reqs_after": 1
+    },
+    "morph_mode_counts": {
+      "MODE0_16x16": 0,
+      "MODE1_4x64": 0,
+      "MODE2_4x16x4K": 0
+    },
+    "morph_kgroup_counts": {
+      "16": 0,
+      "32": 0,
+      "64": 0
+    },
+    "op21_vpu_lowered": 1,
+    "vstream_op21_count": 1,
+    "vstream_fallback_op21_count": 0,
+    "vpu_kernel_kind_counts": {
+      "CUSTOM": 1
+    },
+    "vpu_unroll_counts": {
+      "1": 0,
+      "2": 0,
+      "4": 0
+    },
+    "vpu_fusions": {},
+    "vpu_fusions_total": 0,
+    "int8_weight_dma_packing": {
+      "int8_w_dma_packed_full_ops": 0,
+      "int8_w_dma_packed_split_ops": 0,
+      "int8_w_dma_bytes_saved": 0,
+      "int8_w_dma_orig_bytes": 0,
+      "int8_w_dma_reduction_pct": 0.0,
+      "gross_pack_bytes_saved": 0,
+      "final_op4_w_wire_bytes": 0,
+      "final_total_bus_wire_bytes": 8240
+    },
+    "real_w8a8_int8": {
+      "int8_contract": "bf16_or_w4",
+      "w8a8_op2_converted": 0,
+      "w8a8_op2_kept_bf16": 0,
+      "w8a8_quant_a_emitted": 0,
+      "w8a8_dequant_c_emitted": 0,
+      "zero_bf16_prefix_reuse": true,
+      "final_int8_op2_count": 0,
+      "final_bf16_op2_count": 0,
+      "final_w4_op2_count": 0,
+      "final_int8_macs": 0,
+      "final_bf16_macs": 0,
+      "final_w4_macs": 0,
+      "final_total_macs": 0,
+      "int8_mac_share_pct": 0.0,
+      "final_op4_w_wire_bytes": 0,
+      "final_total_bus_wire_bytes": 8240
+    },
+    "w_packing_provenance_proved": true,
+    "op18_attention_pack_ops": 0,
+    "legacy_math_comp_ops": 0,
+    "comp_passthrough_ops": 0,
+    "dma_4d_window_ops": 0,
+    "sparse_moe_op17_ops": 0,
+    "imem_cache": {
+      "imem_depth_words": 256,
+      "peak_imem_words_used": 6,
+      "final_next_free_pc": 6,
+      "unique_kernels_loaded": 1,
+      "op20_loads_emitted": 1,
+      "imem_cache_hits": 0,
+      "imem_cache_misses": 1,
+      "imem_cache_hit_rate": 0.0,
+      "imem_evictions": 0,
+      "imem_ddr_bytes_loaded": 48,
+      "imem_ddr_bytes_saved_by_cache": 0,
+      "kernels": [
+        {
+          "load_cmd": "v9_op20_imem_1_custom",
+          "kernel_kind": "CUSTOM",
+          "start_pc": 0,
+          "imem_words": 6,
+          "kernel_hash32": "0xa60ba52d",
+          "ddr_src_byte": 270400,
+          "ddr_bytes": 48,
+          "peak_vrf_regs": 0,
+          "peak_srf_regs": 1,
+          "uses_rowbuf": false
+        }
+      ]
+    },
+    "engine_cycle_totals": {
+      "DMA": 121,
+      "PE": 0,
+      "COMP": 532
+    },
+    "scheduler": {
+      "hw_profile": "opennpu_v1",
+      "pages_before": 1,
+      "pages_after": 1,
+      "records": 4,
+      "dma_coalesced": 0,
+      "bank_flips": 0,
+      "web_color_flips": 0,
+      "w_slots_packed": 0,
+      "w_loads_deduplicated": 0,
+      "w_dedup_bytes_eliminated": 0,
+      "x_slots_packed": 0,
+      "sram_reloads_removed": 0,
+      "sram_stores_removed": 0,
+      "sram_ddr_bytes_eliminated": 0,
+      "cross_page_reloads_removed": 0,
+      "cross_page_stores_removed": 0,
+      "cross_page_ddr_bytes_eliminated": 0,
+      "dma_hoists": 0,
+      "dma_hoists_rejected": 1,
+      "dma_stores_deferred": 0,
+      "triple_list_improved": 0,
+      "tile_screen_improved": 0,
+      "model_cycles_before": 653,
+      "model_cycles_after": 653,
+      "cross_page_moves": 0,
+      "proved": true,
+      "symbolic_proved": true
+    }
+  }
+}

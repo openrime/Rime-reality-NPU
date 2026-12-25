@@ -1,0 +1,28 @@
+{
+  "case_id": "raft_optical_flow",
+  "title": "RAFT Optical Flow (Small 8-Iter / Large 12-Iter) L2 Tiled 4D Correlation & OP18 2D GridSample Evaluation",
+  "model_family": "RAFT Optical Flow",
+  "recipes": [
+    "raft_small",
+    "raft_large"
+  ],
+  "priority": "High (New Core Target)",
+  "category": "Optical_Flow_Motion_Perception",
+  "input_resolution": [
+    2,
+    3,
+    384,
+    512
+  ],
+  "total_gmacs": 26.0,
+  "precision_mix": {
+    "int8": 0.65,
+    "w8a16": 0.35,
+    "bf16": 0.0
+  },
+  "pass_thresholds": {
+    "max_w8a16_flow_epe_px": 0.08,
+    "min_n12_raft_small_fps": 22.0,
+    "min_n6_raft_small_fps": 31.0
+  }
+}

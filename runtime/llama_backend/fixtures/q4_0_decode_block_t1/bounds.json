@@ -1,0 +1,15 @@
+{
+  "useful_macs": 606208,
+  "comp_elements": 2304,
+  "weight_bytes": 331776,
+  "activation_io_bytes": 33792,
+  "total_dma_bytes": 365568,
+  "pe_lower_bound_cycles": 2368,
+  "comp_lower_bound_cycles": 288,
+  "dma_peak_4hp_lower_bound_cycles": 5712,
+  "dma_sustained_lower_bound_cycles": 9140,
+  "theoretical_lower_bound_cycles": 5712,
+  "predicted_bottleneck": "DMA",
+  "modeled_compute_page_cycles": 7346,
+  "signed_shell_hz": 99990005
+}

@@ -1,0 +1,36 @@
+{
+  "schema": "opennpu.bundle.v1",
+  "target": "opennpu_v1",
+  "model": "onnx",
+  "stages": [
+    "stages/stage_000/task.json",
+    "stages/stage_001/task.json"
+  ],
+  "source": "onnx",
+  "quant": "bf16",
+  "input_names": {
+    "78": "x"
+  },
+  "bindings": [
+    {
+      "stage_id": "stage_000",
+      "sources": {
+        "x": null
+      },
+      "ops": [
+        "matmul"
+      ]
+    },
+    {
+      "stage_id": "stage_001",
+      "sources": {
+        "slot_2": "stage_000"
+      },
+      "ops": [
+        "relu"
+      ]
+    }
+  ],
+  "recipe": null,
+  "tiny": false
+}
