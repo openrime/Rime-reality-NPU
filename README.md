@@ -50,68 +50,68 @@
 ## Subsystem Architecture
 
 ```text
-+---------------------------------------------+                           +---------------------------------------------+
-|      Host App (Linux / Android / QNX /      |                           |              Camera ISP / VIO               |
-|  FreeRTOS / Bare-Metal) - 100% Apache-2.0   |                           |              Frame-Sync Pulse               |
-|        User-Mode Shared-Memory SQ/CQ        |                           |            (0 Host CPU Wakeups)             |
-+----------------------+----------------------+                           +----------------------+----------------------+
-                       |                                                                         |
-+======================|=========================================================================|======================+
-|                      |                   Rime-reality-NPU / RR-NPU Subsystem                   |                      |
-|                      | (2x1024 MAC | 64-Lane VPU | 6 MB Zero-TDP SRAM | Unified Single Clock)  |                      |
-|                      v                                                                         v                      |
-|  +-------------------+-------------------------------------------------------------------------+-------------------+  |
-|  |                           User-Mode Lock-Free SQ/CQ Doorbell (opennpu_doorbell_sqcq)                            |  |
-|  |            0-Syscall MMIO Poke (<200 ns)  |  Dual-Priority (ISP/Vision > VLM)  |  Coalesced MSI/IRQ             |  |
-|  +--------------------------------------------------------+--------------------------------------------------------+  |
-|                                                           ^                                                           |
-|                                                           v                                                           |
-|  +--------------------------------------------------------+--------------------------------------------------------+  |
-|  |                       On-Chip RV32IMC Autonomous Scheduler uC (opennpu_rv32imc_sched_uc)                        |  |
-|  |        16 KB ITCM + 16 KB DTCM  |  WFI Clock Gating  |  Dynamic PLE PA Gen  |  Token-Boundary Preemption        |  |
-|  +--------------------------------------------------------+--------------------------------------------------------+  |
-|                                                           |                                                           |
-|                                                           v                                                           |
-|  +--------------------------------------------------------+--------------------------------------------------------+  |
-|  |                         Hardware Command Queue & Dual-Core Barrier (opennpu_cmd_queue)                          |  |
-|  |                Autonomous RAFT 6-12 Iter Loop  |  Gemma 4 Async PLE Sync  |  Core 1 Power-Gating                |  |
-|  +----------------+---------------------------------------+---------------------------------------+----------------+  |
-|                   |                                       ^                                       |                   |
-|                   v                                       v                                       v                   |
-|  +----------------+----------------+  +-------------------+-------------------+  +----------------+----------------+  |
-|  |           NPU Core 0            |  |  Central Shared Memory & Perception   |  |  NPU Core 1 (PD_CORE1 Domain)   |  |
-|  |       (PD_TOP Always-On)        |  |               DMA Spine               |  |   Header-Switched Power-Gated   |  |
-|  | +-----------------------------+ |  |  +---------------------------------+  |  | +-----------------------------+ |  |
-|  | | 1024-MAC Clustered Array    | |  |  | 4 MB Shared L2 SRAM             |  |  | | 1024-MAC Clustered Array    | |  |
-|  | | (4 x 256 Sub-Clusters)      | |  |  | (16x Single-Port HD 1RW)        |  |  | | (4 x 256 Sub-Clusters)      | |  |
-|  | | 32x32 | 16x64               | |  |  | TP=2 Atomic All-Reduce          |  |  | | 32x32 | 16x64               | |  |
-|  | | 1x64x16K (W4-g32)           | |  |  | RAFT Tiled 4D Corr              |  |  | | 1x64x16K (W4-g32)           | |  |
-|  | | 1.0x INT8/W4 | 0.5x W8A16   | |  |  | VGGT Multi-View KV              |  |  | | 1.0x INT8/W4 | 0.5x W8A16   | |  |
-|  | | 0.25x Native BF16           | |  |  +----------------+----------------+  |  | | 0.25x Native BF16           | |  |
-|  | +-----------------------------+ |  |                   ^                   |  | +-----------------------------+ |  |
-|  |                                 |  |                   v                   |  |                                 |  |
-|  | +-----------------------------+ |  |  +----------------+----------------+  |  | +-----------------------------+ |  |
-|  | | 32-Lane SIMD VPU + Zero-TDP | |  |  | 1-to-2 Hardware Multicast       |  |  | | 32-Lane SIMD VPU + Zero-TDP | |  |
-|  | | SFU: exp2/rcp/rsqrt/log2    | |<-+->| Crossbar: Single Read ->        |<-+->| | SFU: exp2/rcp/rsqrt/log2    | |  |
-|  | | + sigmoid/tanh + 1D/2D RoPE | |  |  | Dual-Core Broadcast + UPF Clamp |  |  | | + sigmoid/tanh + 1D/2D RoPE | |  |
-|  | +-----------------------------+ |  |  +----------------+----------------+  |  | +-----------------------------+ |  |
-|  |                                 |  |                   ^                   |  |                                 |  |
-|  | +-----------------------------+ |  |                   v                   |  | +-----------------------------+ |  |
-|  | | 1 MB Private L1 SRAM        | |  |  +----------------+----------------+  |  | | 1 MB Private L1 SRAM        | |  |
-|  | | (16x Simple-2P 1R1W)        | |  |  | Unified 128/256-bit AXI4 Master |  |  | | (16x Simple-2P 1R1W)        | |  |
-|  | | FlashAttention-2 Residency  | |  |  | DMA + 40-bit Seg-MMU            |  |  | | Shutdown SD Pin             | |  |
-|  | | + MBIST/Repair              | |  |  | 4-Way Line-Cached 2D GridSample |  |  | | + UPF Clamp-0 Isolation     | |  |
-|  | +-----------------------------+ |  |  | (OP18) & 3x3 Unfold (OP19)      |  |  | +-----------------------------+ |  |
-|  +---------------------------------+  |  | + PLE Gather (OP17)             |  |  +---------------------------------+  |
-|                                       |  +----------------+----------------+  |                                       |
-|                                       +-------------------+-------------------+                                       |
-+===========================================================|===========================================================+
-                                                            ^
-                                                            |
-                                                            v
-               +--------------------------------------------+--------------------------------------------+
-               |    SoC Interconnect / 256-bit AXI4 Master <-> External LPDDR4X / LPDDR5 (>= 32 GB/s)    |
-               +-----------------------------------------------------------------------------------------+
++---------------------------------+                         +---------------------------------+
+|   Host App (Linux / Android /   |                         |        Camera ISP / VIO         |
+|  QNX / FreeRTOS / Bare-Metal)   |                         |       Hardware Frame-Sync       |
+|    100% Apache-2.0 User-Mode    |                         |          Trigger Pulse          |
+|       Shared-Memory SQ/CQ       |                         |      (0 Host CPU Wakeups)       |
++----------------+----------------+                         +----------------+----------------+
+                 |                                                           |
++================|===========================================================|================+
+|                |            Rime-reality-NPU / RR-NPU Subsystem            |                |
+|                | (2x1024 MAC | 64-Lane VPU | 6 MB Zero-TDP SRAM | 1-Clock) |                |
+|                v                                                           v                |
+| +--------------+-----------------------------------------------------------+--------------+ |
+| |               User-Mode Lock-Free SQ/CQ Doorbell (opennpu_doorbell_sqcq)                | |
+| |  0-Syscall MMIO Poke (<200 ns) | Dual-Priority (ISP/Vision > VLM) | Coalesced MSI/IRQ   | |
+| +--------------------------------------------+--------------------------------------------+ |
+|                                              ^                                              |
+|                                              v                                              |
+| +--------------------------------------------+--------------------------------------------+ |
+| |           On-Chip RV32IMC Autonomous Scheduler uC (opennpu_rv32imc_sched_uc)            | |
+| |   16 KB ITCM + 16 KB DTCM | WFI Clock Gating | Dynamic PLE PA Gen | Token Preemption    | |
+| +--------------------------------------------+--------------------------------------------+ |
+|                                              |                                              |
+|                                              v                                              |
+| +--------------------------------------------+--------------------------------------------+ |
+| |             Hardware Command Queue & Dual-Core Barrier (opennpu_cmd_queue)              | |
+| |      Autonomous RAFT 6-12 Iter Loop | Gemma 4 Async PLE Sync | Core 1 Power-Gating      | |
+| +------------+-------------------------------+-------------------------------+------------+ |
+|              |                               ^                               |              |
+|              v                               v                               v              |
+| +------------+------------+   +--------------+--------------+   +------------+------------+ |
+| |       NPU Core 0        |   |   Central Shared Memory &   |   |  NPU Core 1 (PD_CORE1)  | |
+| |   (PD_TOP Always-On)    |   |    Perception DMA Spine     |   |  (Header Power-Gated)   | |
+| |-------------------------|   +-----------------------------+   |-------------------------| |
+| | 1024-MAC Clustered PE   |   | 4 MB Shared L2 SRAM         |   | 1024-MAC Clustered PE   | |
+| | (4 x 256 Sub-Clusters)  |   | (16x Single-Port HD 1RW)    |   | (4 x 256 Sub-Clusters)  | |
+| | 32x32 | 16x64           |   | TP=2 Atomic All-Reduce      |   | 32x32 | 16x64           | |
+| | 1x64x16K (W4-g32)       |   | RAFT Tiled 4D Corr          |   | 1x64x16K (W4-g32)       | |
+| | 1.0x INT8/W4            |   | VGGT Multi-View KV          |   | 1.0x INT8/W4            | |
+| | 0.5x W8A16              |   +--------------+--------------+   | 0.5x W8A16              | |
+| | 0.25x Native BF16       |   :              ^              :   | 0.25x Native BF16       | |
+| |-------------------------|   :              v              :   |-------------------------| |
+| | 32-Lane SIMD VPU + SFU  |   +--------------+--------------+   | 32-Lane SIMD VPU + SFU  | |
+| | Zero-TDP exp2/rcp/rsqrt |   | 1-to-2 Hardware Multicast   |   | Zero-TDP exp2/rcp/rsqrt | |
+| | /log2 + sigmoid/tanh    |<->| Crossbar: Single Read ->    |<->| /log2 + sigmoid/tanh    | |
+| | + 1D/2D RoPE            |   | Dual Broadcast + UPF Clamp  |   | + 1D/2D RoPE            | |
+| |-------------------------|   +--------------+--------------+   |-------------------------| |
+| | 1 MB Private L1 SRAM    |   :              ^              :   | 1 MB Private L1 SRAM    | |
+| | (16x Simple-2P 1R1W)    |   :              v              :   | (16x Simple-2P 1R1W)    | |
+| | FlashAttention-2        |   +--------------+--------------+   | Shutdown SD Pin         | |
+| | Residency, MBIST/Repair |   | Unified 128/256-bit AXI4    |   | + UPF Clamp-0 Isolation | |
+| +-------------------------+   | Master DMA + 40-bit Seg-MMU |   +-------------------------+ |
+|                               | 4-Way Cached 2D GridSample  |                               |
+|                               | (OP18) & 3x3 Unfold (OP19)  |                               |
+|                               | + PLE Gather (OP17)         |                               |
+|                               +--------------+--------------+                               |
++==============================================|==============================================+
+                                               ^
+                                               |
+                                               v
+   +-------------------------------------------+-------------------------------------------+
+   |   SoC Interconnect / 256-bit AXI4 Master <-> External LPDDR4X / LPDDR5 (>= 32 GB/s)   |
+   +---------------------------------------------------------------------------------------+
 ```
 
 ---
