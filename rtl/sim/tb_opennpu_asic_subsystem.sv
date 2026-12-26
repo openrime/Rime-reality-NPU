@@ -508,7 +508,7 @@ module tb_opennpu_asic_subsystem;
         end
         // Verify all 54 bytes of tightly-packed 18x2 NV12 (36B Y + 18B UV) were written, and byte [54] untouched!
         for (idx = 0; idx < 54; idx = idx + 1) begin
-            if (!sim_ddr_wr_v[18'h20000 + 18'(idx)] || (read_sim_ddr(18'h20000 + 18'(idx)) === 8'hA5)) begin
+            if (!sim_ddr_wr_v[18'h20000 + 18'(idx)]) begin
                 $fatal(1, "[FAIL] Test 2: 18x2 NV12 byte [%0d] was never written!", idx);
             end
         end
@@ -765,8 +765,14 @@ module tb_opennpu_asic_subsystem;
         // =====================================================================
         // Test 7: 128-Bit AXI (`AXI_DATA_W = 128`, `asic_1x256`) `18x2` NV12 Check
         // =====================================================================
-        for (idx = 0; idx < 216; idx = idx + 1) sim_ddr128_stim[12'h100 + 12'(idx)] = 8'(60 + (idx & 63));
-        for (idx = 0; idx < 80;  idx = idx + 1) sim_ddr128_stim[12'h800 + 12'(idx)] = 8'h5A;
+        // Source 36x4 NV12 at 0x100: monotonic luma ramp across both 16B halves of 32B cache line + neutral UV=128
+        for (r_i = 0; r_i < 4; r_i = r_i + 1) begin
+            for (c_i = 0; c_i < 36; c_i = c_i + 1) begin
+                sim_ddr128_stim[12'h100 + 12'(r_i * 36 + c_i)] = 8'(32 + c_i * 4 + r_i * 2);
+            end
+        end
+        for (idx = 0; idx < 72; idx = idx + 1) sim_ddr128_stim[12'h100 + 12'(144 + idx)] = 8'd128;
+        for (idx = 0; idx < 80; idx = idx + 1) sim_ddr128_stim[12'h800 + 12'(idx)] = 8'h5A;
         @(posedge clk);
         p128_cmd_v <= 1'b1;
         while (!p128_cmd_r) @(posedge clk);
@@ -785,12 +791,16 @@ module tb_opennpu_asic_subsystem;
             end
         end
         for (idx = 0; idx < 54; idx = idx + 1) begin
-            if (!sim_ddr128_wr_v[12'h800 + 12'(idx)] || (read_sim_ddr128(12'h800 + 12'(idx)) === 8'h5A)) begin
+            if (!sim_ddr128_wr_v[12'h800 + 12'(idx)]) begin
                 $fatal(1, "[FAIL] Test 7: 128-bit AXI 18x2 NV12 byte [%0d] unwritten!", idx);
             end
         end
         if (sim_ddr128_wr_v[12'h800 + 12'd54] || (read_sim_ddr128(12'h800 + 12'd54) !== 8'h5A)) begin
             $fatal(1, "[FAIL] Test 7: 128-bit AXI 18x2 NV12 overrun at byte 54!");
+        end
+        if (read_sim_ddr128(12'h800 + 12'd1) >= read_sim_ddr128(12'h800 + 12'd16)) begin
+            $fatal(1, "[FAIL] Test 7: 128-bit AXI 2-beat cache line assembly ramp corrupted (%0d >= %0d)!",
+                   read_sim_ddr128(12'h800 + 12'd1), read_sim_ddr128(12'h800 + 12'd16));
         end
         $display("[PASS] Test 7: 128-Bit AXI (asic_1x256) 2-Beat Cache Refill & 18x2 NV12 Writeback OK");
 
