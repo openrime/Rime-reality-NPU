@@ -55,8 +55,12 @@ module tb_opennpu_asic_subsystem;
 
     // -------------------------------------------------------------------------
     // Byte-Addressable Simulated 256 KB DDR Window + 3-Cycle Delayed AXI `B`
+    //   Split into `sim_ddr_stim` (initial stimulus) and `sim_ddr_wr` (AXI writes)
+    //   so every array has a single driver block (0% Verilator MULTIDRIVEN).
     // -------------------------------------------------------------------------
-    reg  [7:0]   sim_ddr [0:262143];
+    reg  [7:0]   sim_ddr_stim [0:262143];
+    reg  [7:0]   sim_ddr_wr   [0:262143];
+    reg          sim_ddr_wr_v [0:262143];
     reg          sim_rvalid;
     reg  [39:0]  sim_rd_addr;
     reg  [7:0]   sim_rd_rem;
@@ -69,35 +73,45 @@ module tb_opennpu_asic_subsystem;
     reg  [1:0]   sim_bresp;
     reg          inject_bresp_slverr;
 
-    integer bi;
-    always @* begin
-        for (bi = 0; bi < 32; bi = bi + 1) begin
-            sim_rdata[bi*8 +: 8] = sim_ddr[(sim_rd_addr[17:0] + 18'(bi)) & 18'h3FFFF];
+    function automatic [7:0] read_sim_ddr(input [17:0] a);
+        begin
+            read_sim_ddr = sim_ddr_wr_v[a] ? sim_ddr_wr[a] : sim_ddr_stim[a];
         end
-    end
+    endfunction
 
     always @(posedge clk or negedge async_rst_n) begin
         if (!async_rst_n) begin
             sim_rvalid  <= 1'b0;
             sim_rd_addr <= 40'd0;
             sim_rd_rem  <= 8'd0;
+            sim_rdata   <= 256'd0;
             sim_aw_seen <= 1'b0;
             sim_aw_addr <= 40'd0;
             sim_b_delay <= 3'd0;
             sim_bvalid  <= 1'b0;
             sim_bresp   <= 2'b00;
+            for (integer k = 0; k < 262144; k = k + 1) begin
+                sim_ddr_wr[k]   <= 8'd0;
+                sim_ddr_wr_v[k] <= 1'b0;
+            end
         end else begin
             // Registered AXI4 Read Channel
             if (!sim_rvalid && m_arvalid) begin
                 sim_rvalid  <= 1'b1;
                 sim_rd_addr <= m_araddr;
                 sim_rd_rem  <= m_arlen;
+                for (integer k = 0; k < 32; k = k + 1) begin
+                    sim_rdata[k*8 +: 8] <= read_sim_ddr((m_araddr[17:0] + 18'(k)) & 18'h3FFFF);
+                end
             end else if (sim_rvalid && m_rready) begin
                 if (sim_rd_rem == 8'd0) begin
                     sim_rvalid <= 1'b0;
                 end else begin
                     sim_rd_addr <= sim_rd_addr + 40'd32;
                     sim_rd_rem  <= sim_rd_rem - 8'd1;
+                    for (integer k = 0; k < 32; k = k + 1) begin
+                        sim_rdata[k*8 +: 8] <= read_sim_ddr((sim_rd_addr[17:0] + 18'd32 + 18'(k)) & 18'h3FFFF);
+                    end
                 end
             end
 
@@ -105,9 +119,10 @@ module tb_opennpu_asic_subsystem;
             if (m_awvalid && !sim_aw_seen && (sim_b_delay == 3'd0) && !sim_bvalid) begin
                 sim_aw_addr <= m_awaddr;
                 if (m_wvalid) begin
-                    for (bi = 0; bi < 32; bi = bi + 1) begin
-                        if (m_wstrb[bi]) begin
-                            sim_ddr[(m_awaddr[17:0] + 18'(bi)) & 18'h3FFFF] <= m_wdata[bi*8 +: 8];
+                    for (integer k = 0; k < 32; k = k + 1) begin
+                        if (m_wstrb[k]) begin
+                            sim_ddr_wr[(m_awaddr[17:0] + 18'(k)) & 18'h3FFFF]   <= m_wdata[k*8 +: 8];
+                            sim_ddr_wr_v[(m_awaddr[17:0] + 18'(k)) & 18'h3FFFF] <= 1'b1;
                         end
                     end
                     sim_b_delay <= 3'd3;
@@ -115,9 +130,10 @@ module tb_opennpu_asic_subsystem;
                     sim_aw_seen <= 1'b1;
                 end
             end else if (sim_aw_seen && m_wvalid) begin
-                for (bi = 0; bi < 32; bi = bi + 1) begin
-                    if (m_wstrb[bi]) begin
-                        sim_ddr[(sim_aw_addr[17:0] + 18'(bi)) & 18'h3FFFF] <= m_wdata[bi*8 +: 8];
+                for (integer k = 0; k < 32; k = k + 1) begin
+                    if (m_wstrb[k]) begin
+                        sim_ddr_wr[(sim_aw_addr[17:0] + 18'(k)) & 18'h3FFFF]   <= m_wdata[k*8 +: 8];
+                        sim_ddr_wr_v[(sim_aw_addr[17:0] + 18'(k)) & 18'h3FFFF] <= 1'b1;
                     end
                 end
                 sim_aw_seen <= 1'b0;
@@ -226,15 +242,19 @@ module tb_opennpu_asic_subsystem;
         .npu_irq              (npu_irq)
     );
 
-    // Passive On-Chip Shared L2 Write Spy (captures raster-addressed OP22 L2 beats)
+    // Passive On-Chip Shared L2 Write Spy (single clocked writer, reset on `!async_rst_n`)
     reg [7:0] spy_l2 [0:16383];
-    always @(posedge clk) begin
-        if (dut.u_opennpu_subsystem_core.l2_dma_v &&
-            dut.u_opennpu_subsystem_core.l2_dma_r &&
-            dut.u_opennpu_subsystem_core.l2_dma_we) begin
-            for (bi = 0; bi < 32; bi = bi + 1) begin
-                spy_l2[(dut.u_opennpu_subsystem_core.l2_dma_a[13:0] + 14'(bi)) & 14'h3FFF] <=
-                    dut.u_opennpu_subsystem_core.l2_dma_wd[bi*8 +: 8];
+    always @(posedge clk or negedge async_rst_n) begin
+        if (!async_rst_n) begin
+            for (integer k = 0; k < 16384; k = k + 1) begin
+                spy_l2[k] <= 8'd0;
+            end
+        end else if (dut.u_opennpu_subsystem_core.l2_dma_v &&
+                     dut.u_opennpu_subsystem_core.l2_dma_r &&
+                     dut.u_opennpu_subsystem_core.l2_dma_we) begin
+            for (integer k = 0; k < 32; k = k + 1) begin
+                spy_l2[(dut.u_opennpu_subsystem_core.l2_dma_a[13:0] + 14'(k)) & 14'h3FFF] <=
+                    dut.u_opennpu_subsystem_core.l2_dma_wd[k*8 +: 8];
             end
         end
     end
@@ -252,25 +272,38 @@ module tb_opennpu_asic_subsystem;
     wire [23:0]  p128_oc_a;
     wire [255:0] p128_oc_d;
     wire signed [15:0] p128_rx, p128_ry, p128_rz;
-    reg  [7:0]   sim_ddr128 [0:4095];
+    reg  [7:0]   sim_ddr128_stim [0:4095];
+    reg  [7:0]   sim_ddr128_wr   [0:4095];
+    reg          sim_ddr128_wr_v [0:4095];
     reg          p128_rsp_v;
     reg  [127:0] p128_rsp_d;
+
+    function automatic [7:0] read_sim_ddr128(input [11:0] a);
+        begin
+            read_sim_ddr128 = sim_ddr128_wr_v[a] ? sim_ddr128_wr[a] : sim_ddr128_stim[a];
+        end
+    endfunction
 
     always @(posedge clk or negedge async_rst_n) begin
         if (!async_rst_n) begin
             p128_rsp_v <= 1'b0;
             p128_rsp_d <= 128'd0;
+            for (integer k = 0; k < 4096; k = k + 1) begin
+                sim_ddr128_wr[k]   <= 8'd0;
+                sim_ddr128_wr_v[k] <= 1'b0;
+            end
         end else begin
             p128_rsp_v <= p128_rd_v;
             if (p128_rd_v) begin
-                for (bi = 0; bi < 16; bi = bi + 1) begin
-                    p128_rsp_d[bi*8 +: 8] <= sim_ddr128[(p128_rd_a[11:0] + 12'(bi)) & 12'hFFF];
+                for (integer k = 0; k < 16; k = k + 1) begin
+                    p128_rsp_d[k*8 +: 8] <= read_sim_ddr128((p128_rd_a[11:0] + 12'(k)) & 12'hFFF);
                 end
             end
             if (p128_wr_v) begin
-                for (bi = 0; bi < 16; bi = bi + 1) begin
-                    if (p128_wr_s[bi]) begin
-                        sim_ddr128[(p128_wr_a[11:0] + 12'(bi)) & 12'hFFF] <= p128_wr_d[bi*8 +: 8];
+                for (integer k = 0; k < 16; k = k + 1) begin
+                    if (p128_wr_s[k]) begin
+                        sim_ddr128_wr[(p128_wr_a[11:0] + 12'(k)) & 12'hFFF]   <= p128_wr_d[k*8 +: 8];
+                        sim_ddr128_wr_v[(p128_wr_a[11:0] + 12'(k)) & 12'hFFF] <= 1'b1;
                     end
                 end
             end
@@ -385,10 +418,10 @@ module tb_opennpu_asic_subsystem;
 
     task automatic write_i32_sim_ddr(input [17:0] off, input integer val);
         begin
-            sim_ddr[off + 18'd0] = val[7:0];
-            sim_ddr[off + 18'd1] = val[15:8];
-            sim_ddr[off + 18'd2] = val[23:16];
-            sim_ddr[off + 18'd3] = val[31:24];
+            sim_ddr_stim[off + 18'd0] = val[7:0];
+            sim_ddr_stim[off + 18'd1] = val[15:8];
+            sim_ddr_stim[off + 18'd2] = val[23:16];
+            sim_ddr_stim[off + 18'd3] = val[31:24];
         end
     endtask
 
@@ -407,9 +440,8 @@ module tb_opennpu_asic_subsystem;
         inject_bresp_slverr = 1'b0;
         p128_cmd_v          = 1'b0;
 
-        for (idx = 0; idx < 262144; idx = idx + 1) sim_ddr[idx] = 8'd0;
-        for (idx = 0; idx < 16384;  idx = idx + 1) spy_l2[idx]  = 8'd0;
-        for (idx = 0; idx < 4096;   idx = idx + 1) sim_ddr128[idx] = 8'd0;
+        for (idx = 0; idx < 262144; idx = idx + 1) sim_ddr_stim[idx]    = 8'd0;
+        for (idx = 0; idx < 4096;   idx = idx + 1) sim_ddr128_stim[idx] = 8'd0;
 
         repeat (8) @(posedge clk);
         async_rst_n = 1'b1;
@@ -434,17 +466,17 @@ module tb_opennpu_asic_subsystem;
         // Distinct luma ramp across two 32B cache lines (`x=0..31` line 0, `x=32..63` line 1)
         for (r_i = 0; r_i < 8; r_i = r_i + 1) begin
             for (c_i = 0; c_i < 64; c_i = c_i + 1) begin
-                sim_ddr[18'h10000 + 18'(r_i * 64 + c_i)] = 8'(40 + c_i * 2 + r_i * 4);
+                sim_ddr_stim[18'h10000 + 18'(r_i * 64 + c_i)] = 8'(40 + c_i * 2 + r_i * 4);
             end
         end
         for (r_i = 0; r_i < 4; r_i = r_i + 1) begin
             for (c_i = 0; c_i < 32; c_i = c_i + 1) begin
-                sim_ddr[18'h10000 + 18'(8 * 64 + r_i * 64 + c_i * 2)]     = (c_i < 16) ? 8'd90  : 8'd170;
-                sim_ddr[18'h10000 + 18'(8 * 64 + r_i * 64 + c_i * 2 + 1)] = (c_i < 16) ? 8'd180 : 8'd100;
+                sim_ddr_stim[18'h10000 + 18'(8 * 64 + r_i * 64 + c_i * 2)]     = (c_i < 16) ? 8'd90  : 8'd170;
+                sim_ddr_stim[18'h10000 + 18'(8 * 64 + r_i * 64 + c_i * 2 + 1)] = (c_i < 16) ? 8'd180 : 8'd100;
             end
         end
         // Pre-fill destination `18x2` NV12 region at 0x01_0002_0000 (`off = 0x20000`) with sentinel 0xA5
-        for (idx = 0; idx < 128; idx = idx + 1) sim_ddr[18'h20000 + 18'(idx)] = 8'hA5;
+        for (idx = 0; idx < 128; idx = idx + 1) sim_ddr_stim[18'h20000 + 18'(idx)] = 8'hA5;
 
         // pano_cfg16: tgt=0(ERP), lens=0(ERP), sfmt=0(NV12_BT601), dfmt=1(NORM_INT8),
         //             dual_eye=0, wr_onchip=1, wr_ddr=1, wrap_x=1 => 16'hE200
@@ -476,17 +508,17 @@ module tb_opennpu_asic_subsystem;
         end
         // Verify all 54 bytes of tightly-packed 18x2 NV12 (36B Y + 18B UV) were written, and byte [54] untouched!
         for (idx = 0; idx < 54; idx = idx + 1) begin
-            if (sim_ddr[18'h20000 + 18'(idx)] === 8'hA5) begin
-                $fatal(1, "[FAIL] Test 2: 18x2 NV12 byte [%0d] was never written (still 0xA5)!", idx);
+            if (!sim_ddr_wr_v[18'h20000 + 18'(idx)] || (read_sim_ddr(18'h20000 + 18'(idx)) === 8'hA5)) begin
+                $fatal(1, "[FAIL] Test 2: 18x2 NV12 byte [%0d] was never written!", idx);
             end
         end
-        if (sim_ddr[18'h20000 + 18'd54] !== 8'hA5) begin
-            $fatal(1, "[FAIL] Test 2: 18x2 NV12 overrun at byte 54 (got 0x%02x)!", sim_ddr[18'h20000 + 18'd54]);
+        if (sim_ddr_wr_v[18'h20000 + 18'd54] || (read_sim_ddr(18'h20000 + 18'd54) !== 8'hA5)) begin
+            $fatal(1, "[FAIL] Test 2: 18x2 NV12 overrun at byte 54 (got 0x%02x)!", read_sim_ddr(18'h20000 + 18'd54));
         end
         // Verify distinct left vs right ERP ramp values (confirms synchronous SRAM cache hits read correct line!)
-        if (sim_ddr[18'h20000 + 18'd1] >= sim_ddr[18'h20000 + 18'd16]) begin
+        if (read_sim_ddr(18'h20000 + 18'd1) >= read_sim_ddr(18'h20000 + 18'd16)) begin
             $fatal(1, "[FAIL] Test 2: 18x2 luma monotonic ramp corrupted (%0d >= %0d)!",
-                   sim_ddr[18'h20000 + 18'd1], sim_ddr[18'h20000 + 18'd16]);
+                   read_sim_ddr(18'h20000 + 18'd1), read_sim_ddr(18'h20000 + 18'd16));
         end
         $display("[PASS] Test 2: 128-bit OP22 Decode + 18x2 Unaligned Tightly-Packed NV12 (54B exact) + Delayed B-Resp OK");
 
@@ -498,13 +530,14 @@ module tb_opennpu_asic_subsystem;
         // Rear  eye (cols 32..63): Y = 100, U = 128, V = 128
         for (r_i = 0; r_i < 32; r_i = r_i + 1) begin
             for (c_i = 0; c_i < 64; c_i = c_i + 1) begin
-                sim_ddr[18'h12000 + 18'(r_i * 64 + c_i)] = (c_i < 32) ? 8'd210 : 8'd100;
+                sim_ddr_stim[18'h12000 + 18'(r_i * 64 + c_i)] = (c_i < 32) ? 8'd210 : 8'd100;
             end
         end
         for (idx = 0; idx < 16 * 64; idx = idx + 1) begin
-            sim_ddr[18'h12000 + 18'(32 * 64 + idx)] = 8'd128;
+            sim_ddr_stim[18'h12000 + 18'(32 * 64 + idx)] = 8'd128;
         end
         // tgt=0(ERP), lens=1(Equidistant), sfmt=0, dfmt=0, dual_eye=1, wr_onchip=0, wr_ddr=1, wrap_x=1 => 16'hD008
+        // Use dst_w=34, dst_h=8 so col x=8 lands exactly on lon=-90 deg (`(2*8+1)/34 = 0.5 -> z = 0` seam center!)
         submit_sqe_and_wait_cqe(
             {32'd0, 32'd0, 32'd0,
              {16'd8192, 16'd0},
@@ -513,7 +546,7 @@ module tb_opennpu_asic_subsystem;
              {8'd0, 16'd64, 8'h01},
              32'h0002_2000,
              {12'd0, 4'd1, 16'd1},
-             {16'd8, 16'd16},
+             {16'd8, 16'd34},
              {24'd0, 8'h01},
              32'h0001_2000,
              32'd0, 32'd0,
@@ -521,15 +554,15 @@ module tb_opennpu_asic_subsystem;
              {16'hCA03, 8'd0, 8'd4}},
             16'hCA03, 8'd0, cqe_got
         );
-        // Equator row y=4: col 8 (+Z front) ~ 210, col 0 (-Z rear) ~ 100 (NOT blacked out!), col 4 (-X seam) ~ 155
-        if (sim_ddr[18'h22000 + 18'(4 * 16 + 8)] < 8'd195) begin
-            $fatal(1, "[FAIL] Test 3: Front hemisphere luma=%0d expected ~210!", sim_ddr[18'h22000 + 18'(4 * 16 + 8)]);
+        // Equator row y=4: col 17 (+Z front) ~ 210, col 0 (-Z rear) ~ 100 (NOT blacked out!), col 8 (-X seam z=0) ~ 155
+        if (read_sim_ddr(18'h22000 + 18'(4 * 34 + 17)) < 8'd195) begin
+            $fatal(1, "[FAIL] Test 3: Front hemisphere luma=%0d expected ~210!", read_sim_ddr(18'h22000 + 18'(4 * 34 + 17)));
         end
-        if (sim_ddr[18'h22000 + 18'(4 * 16 + 0)] < 8'd85 || sim_ddr[18'h22000 + 18'(4 * 16 + 0)] > 8'd120) begin
-            $fatal(1, "[FAIL] Test 3: Rear hemisphere luma=%0d expected ~100 from Eye 1!", sim_ddr[18'h22000 + 18'(4 * 16 + 0)]);
+        if (read_sim_ddr(18'h22000 + 18'(4 * 34 + 0)) < 8'd85 || read_sim_ddr(18'h22000 + 18'(4 * 34 + 0)) > 8'd120) begin
+            $fatal(1, "[FAIL] Test 3: Rear hemisphere luma=%0d expected ~100 from Eye 1!", read_sim_ddr(18'h22000 + 18'(4 * 34 + 0)));
         end
-        if (sim_ddr[18'h22000 + 18'(4 * 16 + 4)] < 8'd125 || sim_ddr[18'h22000 + 18'(4 * 16 + 4)] > 8'd185) begin
-            $fatal(1, "[FAIL] Test 3: Equatorial dual-eye seam luma=%0d expected blended ~155!", sim_ddr[18'h22000 + 18'(4 * 16 + 4)]);
+        if (read_sim_ddr(18'h22000 + 18'(4 * 34 + 8)) < 8'd130 || read_sim_ddr(18'h22000 + 18'(4 * 34 + 8)) > 8'd180) begin
+            $fatal(1, "[FAIL] Test 3: Equatorial dual-eye seam luma=%0d expected blended ~155!", read_sim_ddr(18'h22000 + 18'(4 * 34 + 8)));
         end
         $display("[PASS] Test 3: Dual-Eye Two-Camera Stitching & Complementary Equatorial Seam Blend OK");
 
@@ -579,8 +612,8 @@ module tb_opennpu_asic_subsystem;
         end
 
         // High-resolution 4096x2048 ERP source coordinate test (verifies 64-bit overflow-free numerator!)
-        sim_ddr[(18'h00000 + 18'(1024 * 4096 + 2047)) & 18'h3FFFF] = 8'd188;
-        sim_ddr[(18'h00000 + 18'(1024 * 4096 + 2048)) & 18'h3FFFF] = 8'd188;
+        sim_ddr_stim[(18'h00000 + 18'(1024 * 4096 + 2047)) & 18'h3FFFF] = 8'd188;
+        sim_ddr_stim[(18'h00000 + 18'(1024 * 4096 + 2048)) & 18'h3FFFF] = 8'd188;
         submit_sqe_and_wait_cqe(
             {32'd0, 32'd0, 32'd0,
              {16'd8192, 16'd0},
@@ -613,14 +646,14 @@ module tb_opennpu_asic_subsystem;
         //   - Luma at x=4 is Y=140 with U=50,V=128 (pair 2); x=6 is Y=140 with U=210,V=128 (pair 3)
         for (r_i = 0; r_i < 4; r_i = r_i + 1) begin
             for (c_i = 0; c_i < 16; c_i = c_i + 1) begin
-                sim_ddr[18'h16000 + 18'(r_i * 16 + c_i)] =
+                sim_ddr_stim[18'h16000 + 18'(r_i * 16 + c_i)] =
                     (c_i == 0) ? 8'd36 : ((c_i == 1) ? 8'd196 : 8'd140);
             end
         end
         for (r_i = 0; r_i < 2; r_i = r_i + 1) begin
             for (c_i = 0; c_i < 8; c_i = c_i + 1) begin
-                sim_ddr[18'h16000 + 18'(64 + r_i * 16 + c_i * 2)]     = (c_i == 2) ? 8'd60 : ((c_i == 3) ? 8'd200 : 8'd128);
-                sim_ddr[18'h16000 + 18'(64 + r_i * 16 + c_i * 2 + 1)] = 8'd128;
+                sim_ddr_stim[18'h16000 + 18'(64 + r_i * 16 + c_i * 2)]     = (c_i == 2) ? 8'd60 : ((c_i == 3) ? 8'd200 : 8'd128);
+                sim_ddr_stim[18'h16000 + 18'(64 + r_i * 16 + c_i * 2 + 1)] = 8'd128;
             end
         end
         // Build 2048B 16x16 Q16.8 mesh at 0x01_0000_9000 (`off = 0x09000`):
@@ -656,8 +689,8 @@ module tb_opennpu_asic_subsystem;
         );
 
         // 1) Check 4-tap `0.25` bilinear interpolation at pixel (0,0): expected ~76 (NOT 36 or 196!)
-        if (sim_ddr[18'h25000] < 8'd65 || sim_ddr[18'h25000] > 8'd88) begin
-            $fatal(1, "[FAIL] Test 5: 0.25 bilinear luma=%0d expected ~76 (neither 36 nor 196)!", sim_ddr[18'h25000]);
+        if (read_sim_ddr(18'h25000) < 8'd65 || read_sim_ddr(18'h25000) > 8'd88) begin
+            $fatal(1, "[FAIL] Test 5: 0.25 bilinear luma=%0d expected ~76 (neither 36 nor 196)!", read_sim_ddr(18'h25000));
         end
         // 2) Check multi-tile linear raster L2 addressing & 3-channel NORM_Q88 (`8 B/px`):
         //    Row 0 has 32 pixels * 8 B/px = 256 bytes (`0x200..0x2FF`), Row 1 starts at `0x300`.
@@ -677,12 +710,12 @@ module tb_opennpu_asic_subsystem;
         //    - Odd  dst col `x=17` maps to `u=69.5` (chroma pairs 34..35 -> U=208, V=128)
         //    Even-only subsampling would emit U=48; true 4-sample 2x2 box average emits (48+208)/2 = 128!
         for (idx = 0; idx < 128 * 4; idx = idx + 1) begin
-            sim_ddr[18'h17000 + 18'(idx)] = 8'd128;
+            sim_ddr_stim[18'h17000 + 18'(idx)] = 8'd128;
         end
         for (r_i = 0; r_i < 2; r_i = r_i + 1) begin
             for (c_i = 0; c_i < 64; c_i = c_i + 1) begin
-                sim_ddr[18'h17000 + 18'(512 + r_i * 128 + c_i * 2)]     = (c_i <= 33) ? 8'd48 : 8'd208;
-                sim_ddr[18'h17000 + 18'(512 + r_i * 128 + c_i * 2 + 1)] = 8'd128;
+                sim_ddr_stim[18'h17000 + 18'(512 + r_i * 128 + c_i * 2)]     = (c_i <= 33) ? 8'd48 : 8'd208;
+                sim_ddr_stim[18'h17000 + 18'(512 + r_i * 128 + c_i * 2 + 1)] = 8'd128;
             end
         end
         submit_sqe_and_wait_cqe(
@@ -695,9 +728,9 @@ module tb_opennpu_asic_subsystem;
             16'hCA6B, 8'd0, cqe_got
         );
         // UV plane starts at 0x25800 + 32*2 = 0x25840; pair 8 (`x=16..17`) U byte is at +16 (`0x25850`)
-        if (sim_ddr[18'h25840 + 18'd16] < 8'd110 || sim_ddr[18'h25840 + 18'd16] > 8'd146) begin
+        if (read_sim_ddr(18'h25840 + 18'd16) < 8'd110 || read_sim_ddr(18'h25840 + 18'd16) > 8'd146) begin
             $fatal(1, "[FAIL] Test 5: 2x2 UV box average U=%0d (expected ~128 from averaging 48 and 208)!",
-                   sim_ddr[18'h25840 + 18'd16]);
+                   read_sim_ddr(18'h25840 + 18'd16));
         end
         $display("[PASS] Test 5: 16x16 Coarse Mesh + 4-Tap 0.25 Bilinear + 2x2 UV Box Avg + Multi-Tile 3-Ch NORM_Q88 OK");
 
@@ -732,8 +765,8 @@ module tb_opennpu_asic_subsystem;
         // =====================================================================
         // Test 7: 128-Bit AXI (`AXI_DATA_W = 128`, `asic_1x256`) `18x2` NV12 Check
         // =====================================================================
-        for (idx = 0; idx < 216; idx = idx + 1) sim_ddr128[12'h100 + 12'(idx)] = 8'(60 + (idx & 63));
-        for (idx = 0; idx < 80;  idx = idx + 1) sim_ddr128[12'h800 + 12'(idx)] = 8'h5A;
+        for (idx = 0; idx < 216; idx = idx + 1) sim_ddr128_stim[12'h100 + 12'(idx)] = 8'(60 + (idx & 63));
+        for (idx = 0; idx < 80;  idx = idx + 1) sim_ddr128_stim[12'h800 + 12'(idx)] = 8'h5A;
         @(posedge clk);
         p128_cmd_v <= 1'b1;
         while (!p128_cmd_r) @(posedge clk);
@@ -752,11 +785,11 @@ module tb_opennpu_asic_subsystem;
             end
         end
         for (idx = 0; idx < 54; idx = idx + 1) begin
-            if (sim_ddr128[12'h800 + 12'(idx)] === 8'h5A) begin
+            if (!sim_ddr128_wr_v[12'h800 + 12'(idx)] || (read_sim_ddr128(12'h800 + 12'(idx)) === 8'h5A)) begin
                 $fatal(1, "[FAIL] Test 7: 128-bit AXI 18x2 NV12 byte [%0d] unwritten!", idx);
             end
         end
-        if (sim_ddr128[12'h800 + 12'd54] !== 8'h5A) begin
+        if (sim_ddr128_wr_v[12'h800 + 12'd54] || (read_sim_ddr128(12'h800 + 12'd54) !== 8'h5A)) begin
             $fatal(1, "[FAIL] Test 7: 128-bit AXI 18x2 NV12 overrun at byte 54!");
         end
         $display("[PASS] Test 7: 128-Bit AXI (asic_1x256) 2-Beat Cache Refill & 18x2 NV12 Writeback OK");

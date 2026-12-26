@@ -404,6 +404,7 @@ def generate_target_rays(
     fov_deg: float = 90.0,
     sphere_dist: float = 0.5,
     unified_preset: str | None = None,
+    endpoint_knots: bool = False,
 ) -> np.ndarray:
     """Generate unit 3D camera rays of shape `(num_views, dst_h, dst_w, 3)` for a target projection."""
     import numpy as np
@@ -413,8 +414,12 @@ def generate_target_rays(
             raise ValueError(f"Unknown unified_preset {unified_preset!r}; valid: {sorted(UNIFIED_SPHERE_PRESETS)}")
         sphere_dist, fov_deg = UNIFIED_SPHERE_PRESETS[unified_preset]
 
-    ys = (np.arange(dst_h, dtype=np.float64) + 0.5) / float(dst_h)
-    xs = (np.arange(dst_w, dtype=np.float64) + 0.5) / float(dst_w)
+    if endpoint_knots and dst_h > 1 and dst_w > 1:
+        ys = np.linspace(0.0, 1.0, dst_h, dtype=np.float64)
+        xs = np.linspace(0.0, 1.0, dst_w, dtype=np.float64)
+    else:
+        ys = (np.arange(dst_h, dtype=np.float64) + 0.5) / float(dst_h)
+        xs = (np.arange(dst_w, dtype=np.float64) + 0.5) / float(dst_w)
     grid_y, grid_x = np.meshgrid(ys, xs, indexing="ij")
 
     if target_model == PANO_TGT_ERP:
@@ -604,6 +609,7 @@ def lower_custom_lens_to_coarse_mesh_16x16(
         dst_w=16,
         num_views=1,
         fov_deg=fov_deg,
+        endpoint_knots=True,
     )[0]
     rays_16 = rotate_rays_by_quaternion(rays_16, imu_quat_wxyz)
     u16, v16 = _CUSTOM_LENS_REGISTRY[lens_name](rays_16, src_h, src_w, dict(lens_params or {}))

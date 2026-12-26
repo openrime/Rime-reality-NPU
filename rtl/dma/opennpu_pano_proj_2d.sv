@@ -546,112 +546,176 @@ module opennpu_pano_proj_2d #(
                                        + PA_W'(tile_x0);
 
     // -------------------------------------------------------------------------
-    // 4. Combinational 64-Bit Overflow-Free Ray Generator & Calibrated Lens Projector
+    // 4. Pure Combinational 64-Bit Overflow-Free Ray Generator & Calibrated Lens Projector
     // -------------------------------------------------------------------------
-    reg signed [15:0] comb_wx_q14, comb_wy_q14, comb_wz_q14;
-    reg [8:0]         comb_front_alpha_q8;
-
-    always @* begin : g_ray_and_seam
+    function automatic [56:0] eval_ray_and_seam(
+        input [15:0]        dst_x_in,
+        input [15:0]        dst_y_in,
+        input [15:0]        dw_in,
+        input [15:0]        dh_in,
+        input [2:0]         tgt_in,
+        input [3:0]         views_in,
+        input [3:0]         v_idx_in,
+        input               dual_eye_in,
+        input signed [15:0] dist_e_q14_in,
+        input signed [31:0] tan_fov_q14_in,
+        input signed [15:0] m_r00,
+        input signed [15:0] m_r01,
+        input signed [15:0] m_r02,
+        input signed [15:0] m_r10,
+        input signed [15:0] m_r11,
+        input signed [15:0] m_r12,
+        input signed [15:0] m_r20,
+        input signed [15:0] m_r21,
+        input signed [15:0] m_r22
+    );
         reg signed [63:0] nx_q14, ny_q14, mx_q14, my_q14, r2_q14, disc_q14, eta_q14;
-        reg signed [15:0] lx_q14, ly_q14, lz_q14;
+        reg signed [15:0] lx_q14, ly_q14, lz_q14, out_wx, out_wy, out_wz;
         reg signed [17:0] lon_q14, lat_q14, view_yaw_q14;
         reg [31:0]        sc_lon, sc_lat, sc_vyaw;
         reg signed [15:0] cos_lon, sin_lon, cos_lat, sin_lat, cvy, svy;
+        reg signed [31:0] vx_rot, vz_rot;
         reg signed [63:0] rot_x, rot_y, rot_z, t_q8, alpha_tmp;
         integer           isqrt_b;
         reg [31:0]        sq_res, sq_bit, sq_rem;
+        reg [8:0]         out_alpha_q8;
+        begin
+            nx_q14 = 64'sd0; ny_q14 = 64'sd0; mx_q14 = 64'sd0; my_q14 = 64'sd0;
+            r2_q14 = 64'sd0; disc_q14 = 64'sd0; eta_q14 = 64'sd0;
+            lx_q14 = 16'sd0; ly_q14 = 16'sd0; lz_q14 = 16'sd16384;
+            lon_q14 = 18'sd0; lat_q14 = 18'sd0; view_yaw_q14 = 18'sd0;
+            sc_lon = 32'd0; sc_lat = 32'd0; sc_vyaw = 32'd0;
+            cos_lon = 16'sd0; sin_lon = 16'sd0; cos_lat = 16'sd0; sin_lat = 16'sd0;
+            cvy = 16'sd0; svy = 16'sd0; vx_rot = 32'sd0; vz_rot = 32'sd0;
+            rot_x = 64'sd0; rot_y = 64'sd0; rot_z = 64'sd0;
+            t_q8 = 64'sd0; alpha_tmp = 64'sd0;
+            sq_res = 32'd0; sq_bit = 32'd0; sq_rem = 32'd0;
+            out_alpha_q8 = 9'd256;
 
-        // Exact pixel-center normalized coordinates in [-16384, +16384] (`y` positive UP)
-        nx_q14 = (((64'($signed({1'b0, cur_dst_x})) * 64'sd2 + 64'sd1) * 64'sd16384) /
-                  64'($signed({1'b0, cfg_dw}))) - 64'sd16384;
-        ny_q14 = 64'sd16384 - (((64'($signed({1'b0, cur_dst_y})) * 64'sd2 + 64'sd1) * 64'sd16384) /
-                  64'($signed({1'b0, cfg_dh})));
+            // Exact pixel-center normalized coordinates in [-16384, +16384] (`y` positive UP)
+            nx_q14 = (((64'($signed({1'b0, dst_x_in})) * 64'sd2 + 64'sd1) * 64'sd16384) /
+                      64'($signed({1'b0, dw_in}))) - 64'sd16384;
+            ny_q14 = 64'sd16384 - (((64'($signed({1'b0, dst_y_in})) * 64'sd2 + 64'sd1) * 64'sd16384) /
+                      64'($signed({1'b0, dh_in})));
 
-        mx_q14 = (nx_q14 * 64'(cal_tan_fov_q14) * 64'($signed({1'b0, cfg_dw}))) /
-                 (64'sd16384 * 64'($signed({1'b0, cfg_dh})));
-        my_q14 = (ny_q14 * 64'(cal_tan_fov_q14)) >>> 14;
+            mx_q14 = (nx_q14 * 64'(tan_fov_q14_in) * 64'($signed({1'b0, dw_in}))) /
+                     (64'sd16384 * 64'($signed({1'b0, dh_in})));
+            my_q14 = (ny_q14 * 64'(tan_fov_q14_in)) >>> 14;
 
-        if (cfg_tgt == 3'd0) begin
-            lon_q14 = 18'((nx_q14 * 64'sd51472) >>> 14);
-            lat_q14 = 18'((ny_q14 * 64'sd25736) >>> 14);
-            sc_lon  = cordic_sincos_q14(lon_q14);
-            sc_lat  = cordic_sincos_q14(lat_q14);
-            cos_lon = $signed(sc_lon[31:16]);
-            sin_lon = $signed(sc_lon[15:0]);
-            cos_lat = $signed(sc_lat[31:16]);
-            sin_lat = $signed(sc_lat[15:0]);
-            lx_q14  = 16'((32'(sin_lon) * 32'(cos_lat)) >>> 14);
-            ly_q14  = sin_lat;
-            lz_q14  = 16'((32'(cos_lon) * 32'(cos_lat)) >>> 14);
-        end else if (cfg_tgt == 3'd2) begin
-            // Exact UnifiedSphere inverse camera ray: eta = (xi + sqrt(1 + (1 - xi^2)*r^2)) / (1 + r^2)
-            r2_q14   = (mx_q14 * mx_q14 + my_q14 * my_q14) >>> 14;
-            disc_q14 = 64'sd16384 + (((64'sd16384 - ((64'(cfg_dist_e_q14) * 64'(cfg_dist_e_q14)) >>> 14)) * r2_q14) >>> 14);
-            if (disc_q14 <= 64'sd0) begin
-                sq_res = 32'd0;
-            end else begin
-                sq_rem = 32'(disc_q14 << 14);
-                sq_res = 32'd0;
-                sq_bit = 32'h4000_0000;
-                for (isqrt_b = 0; isqrt_b < 16; isqrt_b = isqrt_b + 1) begin
-                    if (sq_rem >= (sq_res + sq_bit)) begin
-                        sq_rem = sq_rem - (sq_res + sq_bit);
-                        sq_res = (sq_res >> 1) + sq_bit;
-                    end else begin
-                        sq_res = sq_res >> 1;
+            if (tgt_in == 3'd0) begin
+                lon_q14 = 18'((nx_q14 * 64'sd51472) >>> 14);
+                lat_q14 = 18'((ny_q14 * 64'sd25736) >>> 14);
+                sc_lon  = cordic_sincos_q14(lon_q14);
+                sc_lat  = cordic_sincos_q14(lat_q14);
+                cos_lon = $signed(sc_lon[31:16]);
+                sin_lon = $signed(sc_lon[15:0]);
+                cos_lat = $signed(sc_lat[31:16]);
+                sin_lat = $signed(sc_lat[15:0]);
+                lx_q14  = 16'((32'(sin_lon) * 32'(cos_lat)) >>> 14);
+                ly_q14  = sin_lat;
+                lz_q14  = 16'((32'(cos_lon) * 32'(cos_lat)) >>> 14);
+            end else if (tgt_in == 3'd2) begin
+                // Exact UnifiedSphere inverse camera ray: eta = (xi + sqrt(1 + (1 - xi^2)*r^2)) / (1 + r^2)
+                r2_q14   = (mx_q14 * mx_q14 + my_q14 * my_q14) >>> 14;
+                disc_q14 = 64'sd16384 + (((64'sd16384 - ((64'(dist_e_q14_in) * 64'(dist_e_q14_in)) >>> 14)) * r2_q14) >>> 14);
+                if (disc_q14 <= 64'sd0) begin
+                    sq_res = 32'd0;
+                end else begin
+                    sq_rem = 32'(disc_q14 << 14);
+                    sq_res = 32'd0;
+                    sq_bit = 32'h4000_0000;
+                    for (isqrt_b = 0; isqrt_b < 16; isqrt_b = isqrt_b + 1) begin
+                        if (sq_rem >= (sq_res + sq_bit)) begin
+                            sq_rem = sq_rem - (sq_res + sq_bit);
+                            sq_res = (sq_res >> 1) + sq_bit;
+                        end else begin
+                            sq_res = sq_res >> 1;
+                        end
+                        sq_bit = sq_bit >> 2;
                     end
-                    sq_bit = sq_bit >> 2;
                 end
+                eta_q14 = ((64'(dist_e_q14_in) + 64'($signed({1'b0, sq_res}))) <<< 14) / (64'sd16384 + r2_q14);
+                lx_q14  = 16'((eta_q14 * mx_q14) >>> 14);
+                ly_q14  = 16'((eta_q14 * my_q14) >>> 14);
+                lz_q14  = 16'(eta_q14 - 64'(dist_e_q14_in));
+            end else begin
+                lx_q14 = 16'(mx_q14);
+                ly_q14 = 16'(my_q14);
+                lz_q14 = 16'sd16384;
             end
-            eta_q14 = ((64'(cfg_dist_e_q14) + 64'($signed({1'b0, sq_res}))) <<< 14) / (64'sd16384 + r2_q14);
-            lx_q14  = 16'((eta_q14 * mx_q14) >>> 14);
-            ly_q14  = 16'((eta_q14 * my_q14) >>> 14);
-            lz_q14  = 16'(eta_q14 - 64'(cfg_dist_e_q14));
-        end else begin
-            lx_q14 = 16'(mx_q14);
-            ly_q14 = 16'(my_q14);
-            lz_q14 = 16'sd16384;
-        end
 
-        if (cfg_views > 4'd1) begin : apply_view_yaw
-            reg signed [31:0] vx_rot, vz_rot;
-            view_yaw_q14 = 18'((64'({60'd0, view_idx}) * 64'sd102944) / 64'({60'd0, cfg_views}));
-            if (view_yaw_q14 > 18'sd51472) view_yaw_q14 = view_yaw_q14 - 18'sd102944;
-            sc_vyaw = cordic_sincos_q14(view_yaw_q14);
-            cvy     = $signed(sc_vyaw[31:16]);
-            svy     = $signed(sc_vyaw[15:0]);
-            vx_rot  = (32'(lx_q14) * 32'(cvy) + 32'(lz_q14) * 32'(svy)) >>> 14;
-            vz_rot  = (-32'(lx_q14) * 32'(svy) + 32'(lz_q14) * 32'(cvy)) >>> 14;
-            lx_q14  = 16'(vx_rot);
-            lz_q14  = 16'(vz_rot);
-        end
+            if (views_in > 4'd1) begin
+                view_yaw_q14 = 18'((64'({60'd0, v_idx_in}) * 64'sd102944) / 64'({60'd0, views_in}));
+                if (view_yaw_q14 > 18'sd51472) view_yaw_q14 = view_yaw_q14 - 18'sd102944;
+                sc_vyaw = cordic_sincos_q14(view_yaw_q14);
+                cvy     = $signed(sc_vyaw[31:16]);
+                svy     = $signed(sc_vyaw[15:0]);
+                vx_rot  = (32'(lx_q14) * 32'(cvy) + 32'(lz_q14) * 32'(svy)) >>> 14;
+                vz_rot  = (-32'(lx_q14) * 32'(svy) + 32'(lz_q14) * 32'(cvy)) >>> 14;
+                lx_q14  = 16'(vx_rot);
+                lz_q14  = 16'(vz_rot);
+            end
 
-        rot_x = (64'(r00) * 64'(lx_q14) + 64'(r01) * 64'(ly_q14) + 64'(r02) * 64'(lz_q14)) >>> 14;
-        rot_y = (64'(r10) * 64'(lx_q14) + 64'(r11) * 64'(ly_q14) + 64'(r12) * 64'(lz_q14)) >>> 14;
-        rot_z = (64'(r20) * 64'(lx_q14) + 64'(r21) * 64'(ly_q14) + 64'(r22) * 64'(lz_q14)) >>> 14;
-        comb_wx_q14 = 16'(rot_x);
-        comb_wy_q14 = 16'(rot_y);
-        comb_wz_q14 = 16'(rot_z);
+            rot_x  = (64'(m_r00) * 64'(lx_q14) + 64'(m_r01) * 64'(ly_q14) + 64'(m_r02) * 64'(lz_q14)) >>> 14;
+            rot_y  = (64'(m_r10) * 64'(lx_q14) + 64'(m_r11) * 64'(ly_q14) + 64'(m_r12) * 64'(lz_q14)) >>> 14;
+            rot_z  = (64'(m_r20) * 64'(lx_q14) + 64'(m_r21) * 64'(ly_q14) + 64'(m_r22) * 64'(lz_q14)) >>> 14;
+            out_wx = 16'(rot_x);
+            out_wy = 16'(rot_y);
+            out_wz = 16'(rot_z);
 
-        // Smoothstep equatorial dual-eye weight in [0..256] across |z| <= 0.12 (1966 in Q2.14)
-        if (!cfg_dual_eye) begin
-            comb_front_alpha_q8 = 9'd256;
-        end else if (comb_wz_q14 >= 16'sd1966) begin
-            comb_front_alpha_q8 = 9'd256;
-        end else if (comb_wz_q14 <= -16'sd1966) begin
-            comb_front_alpha_q8 = 9'd0;
-        end else begin
-            t_q8      = ((64'(comb_wz_q14) + 64'sd1966) * 64'sd256) / 64'sd3932;
-            alpha_tmp = (t_q8 * t_q8 * (64'sd768 - 64'sd2 * t_q8) + 64'sd32768) >>> 16;
-            comb_front_alpha_q8 = 9'(alpha_tmp);
+            // Smoothstep equatorial dual-eye weight in [0..256] across |z| <= 0.12 (1966 in Q2.14)
+            if (!dual_eye_in) begin
+                out_alpha_q8 = 9'd256;
+            end else if (out_wz >= 16'sd1966) begin
+                out_alpha_q8 = 9'd256;
+            end else if (out_wz <= -16'sd1966) begin
+                out_alpha_q8 = 9'd0;
+            end else begin
+                t_q8         = ((64'(out_wz) + 64'sd1966) * 64'sd256) / 64'sd3932;
+                alpha_tmp    = (t_q8 * t_q8 * (64'sd768 - 64'sd2 * t_q8) + 64'sd32768) >>> 16;
+                out_alpha_q8 = 9'(alpha_tmp);
+            end
+            eval_ray_and_seam = {out_alpha_q8, out_wz, out_wy, out_wx};
         end
-    end
+    endfunction
+
+    wire [56:0] ray_and_seam_pack = eval_ray_and_seam(
+        cur_dst_x, cur_dst_y, cfg_dw, cfg_dh, cfg_tgt, cfg_views, view_idx,
+        cfg_dual_eye, cfg_dist_e_q14, cal_tan_fov_q14,
+        r00, r01, r02, r10, r11, r12, r20, r21, r22
+    );
+    wire signed [15:0] comb_wx_q14         = $signed(ray_and_seam_pack[15:0]);
+    wire signed [15:0] comb_wy_q14         = $signed(ray_and_seam_pack[31:16]);
+    wire signed [15:0] comb_wz_q14         = $signed(ray_and_seam_pack[47:32]);
+    wire [8:0]         comb_front_alpha_q8 = ray_and_seam_pack[56:48];
 
     // Active eye (`eye_pass`) 64-bit calibrated lens projection
-    reg signed [23:0] comb_eye_u_q16_8, comb_eye_v_q16_8;
-    reg               comb_eye_valid;
-
-    always @* begin : g_calibrated_eye_lens
+    function automatic [48:0] eval_calibrated_eye_lens(
+        input [2:0]         lens_in,
+        input               eye_sel,
+        input [15:0]        sw_in,
+        input [15:0]        sh_in,
+        input signed [15:0] r_wx_in,
+        input signed [15:0] r_wy_in,
+        input signed [15:0] r_wz_in,
+        input               ext_en_in,
+        input signed [23:0] ext_u_in,
+        input signed [23:0] ext_v_in,
+        input               ext_val_in,
+        input signed [31:0] fx_q8_in,
+        input signed [31:0] fy_q8_in,
+        input signed [31:0] cx_q8_in,
+        input signed [31:0] cy_q8_in,
+        input signed [31:0] xi_q14_in,
+        input signed [31:0] k1_q14_in,
+        input signed [31:0] k2_q14_in,
+        input signed [31:0] k3_q14_in,
+        input signed [31:0] k4_q14_in,
+        input signed [31:0] p1_q14_in,
+        input signed [31:0] p2_q14_in,
+        input signed [31:0] s1_q14_in,
+        input signed [31:0] s2_q14_in
+    );
         reg signed [15:0] ex_q14, ey_q14, ez_q14;
         reg [33:0]        vec_a, vec_b;
         reg [15:0]        rho_xz_q14, rho_xy_q14, ray_norm_q14;
@@ -660,106 +724,131 @@ module opennpu_pano_proj_2d #(
         reg signed [63:0] xn_q14, yn_q14, denom_q14;
         reg signed [63:0] r2_q14, r4_q14, r6_q14, r8_q14, rad_q14;
         reg signed [63:0] xd_q14, yd_q14, u_num, v_num;
-        reg               unused_lens_bits;
+        reg signed [23:0] out_u_q16_8, out_v_q16_8;
+        reg               out_valid, unused_lens_bits;
+        begin
+            vec_a = 34'd0; vec_b = 34'd0;
+            rho_xz_q14 = 16'd0; rho_xy_q14 = 16'd0; ray_norm_q14 = 16'd0;
+            az_q14 = 18'sd0; el_q14 = 18'sd0; theta_q14 = 18'sd0;
+            t2_q14 = 64'sd0; t4_q14 = 64'sd0; t6_q14 = 64'sd0; t8_q14 = 64'sd0;
+            theta_poly_q14 = 64'sd0; theta_d_q14 = 64'sd0;
+            xn_q14 = 64'sd0; yn_q14 = 64'sd0; denom_q14 = 64'sd0;
+            r2_q14 = 64'sd0; r4_q14 = 64'sd0; r6_q14 = 64'sd0; r8_q14 = 64'sd0; rad_q14 = 64'sd0;
+            xd_q14 = 64'sd0; yd_q14 = 64'sd0; u_num = 64'sd0; v_num = 64'sd0;
+            unused_lens_bits = 1'b0;
 
-        unused_lens_bits = 1'b0;
-        // Eye 0 looks forward (+Z); Eye 1 looks backward (-X, +Y, -Z)
-        ex_q14 = eye_pass ? -ray_wx_q14 : ray_wx_q14;
-        ey_q14 = ray_wy_q14;
-        ez_q14 = eye_pass ? -ray_wz_q14 : ray_wz_q14;
+            // Eye 0 looks forward (+Z); Eye 1 looks backward (-X, +Y, -Z)
+            ex_q14 = eye_sel ? -r_wx_in : r_wx_in;
+            ey_q14 = r_wy_in;
+            ez_q14 = eye_sel ? -r_wz_in : r_wz_in;
 
-        comb_eye_valid   = 1'b1;
-        comb_eye_u_q16_8 = 24'sd0;
-        comb_eye_v_q16_8 = 24'sd0;
+            out_valid   = 1'b1;
+            out_u_q16_8 = 24'sd0;
+            out_v_q16_8 = 24'sd0;
 
-        if (cfg_lens == 3'd2) begin
-            if (ext_lens_en) begin
-                comb_eye_u_q16_8 = ext_u_q16_8;
-                comb_eye_v_q16_8 = ext_v_q16_8;
-                comb_eye_valid   = ext_uv_valid;
+            if (lens_in == 3'd2) begin
+                if (ext_en_in) begin
+                    out_u_q16_8 = ext_u_in;
+                    out_v_q16_8 = ext_v_in;
+                    out_valid   = ext_val_in;
+                end else begin
+                    out_valid = 1'b0;
+                end
+            end else if (lens_in == 3'd0) begin
+                // ERP source lens (`64-bit` overflow-free up to 16K source width!)
+                vec_a            = cordic_atan2_hypot_q14({{2{ex_q14[15]}}, ex_q14}, {{2{ez_q14[15]}}, ez_q14});
+                az_q14           = $signed(vec_a[17:0]);
+                rho_xz_q14       = vec_a[33:18];
+                vec_b            = cordic_atan2_hypot_q14({{2{ey_q14[15]}}, ey_q14}, $signed({2'b00, rho_xz_q14}));
+                unused_lens_bits = ^vec_b[33:18];
+                el_q14           = $signed(vec_b[17:0]);
+                u_num            = (((64'(az_q14) + 64'sd51472) * 64'($signed({1'b0, sw_in}))) <<< 8) / 64'sd102944 - 64'sd128;
+                v_num            = (((64'sd25736 - 64'(el_q14)) * 64'($signed({1'b0, sh_in}))) <<< 8) / 64'sd51472 - 64'sd128;
+                out_u_q16_8      = sat_q16_8(u_num);
+                out_v_q16_8      = sat_q16_8(v_num);
+            end else if (lens_in == 3'd1) begin
+                // Kannala-Brandt 4-term Equidistant Fisheye: theta_d = theta*(1 + k1*t^2 + k2*t^4 + k3*t^6 + k4*t^8)
+                vec_a            = cordic_atan2_hypot_q14({{2{ey_q14[15]}}, ey_q14}, {{2{ex_q14[15]}}, ex_q14});
+                rho_xy_q14       = vec_a[33:18];
+                vec_b            = cordic_atan2_hypot_q14($signed({2'b00, rho_xy_q14}), {{2{ez_q14[15]}}, ez_q14});
+                unused_lens_bits = (^vec_a[17:0]) ^ (^vec_b[33:18]);
+                theta_q14        = $signed(vec_b[17:0]);
+                t2_q14           = (64'(theta_q14) * 64'(theta_q14)) >>> 14;
+                t4_q14           = (t2_q14 * t2_q14) >>> 14;
+                t6_q14           = (t4_q14 * t2_q14) >>> 14;
+                t8_q14           = (t4_q14 * t4_q14) >>> 14;
+                theta_poly_q14   = 64'sd16384
+                                 + ((64'(k1_q14_in) * t2_q14) >>> 14)
+                                 + ((64'(k2_q14_in) * t4_q14) >>> 14)
+                                 + ((64'(k3_q14_in) * t6_q14) >>> 14)
+                                 + ((64'(k4_q14_in) * t8_q14) >>> 14);
+                theta_d_q14      = (64'(theta_q14) * theta_poly_q14) >>> 14;
+                if (rho_xy_q14 > 16'd2) begin
+                    xd_q14 = (64'(ex_q14) * theta_d_q14) / 64'($signed({1'b0, rho_xy_q14}));
+                    yd_q14 = (-64'(ey_q14) * theta_d_q14) / 64'($signed({1'b0, rho_xy_q14}));
+                end else begin
+                    xd_q14 = 64'sd0;
+                    yd_q14 = 64'sd0;
+                end
+                u_num       = ((64'(fx_q8_in) * xd_q14) >>> 14) + 64'(cx_q8_in);
+                v_num       = ((64'(fy_q8_in) * yd_q14) >>> 14) + 64'(cy_q8_in);
+                out_u_q16_8 = sat_q16_8(u_num);
+                out_v_q16_8 = sat_q16_8(v_num);
             end else begin
-                comb_eye_valid = 1'b0;
+                // Calibrated Pinhole+RadTan (4), Mei (3), and 13-Param OmniRadtanPro (6)
+                vec_a            = cordic_atan2_hypot_q14({{2{ey_q14[15]}}, ey_q14}, {{2{ex_q14[15]}}, ex_q14});
+                rho_xy_q14       = vec_a[33:18];
+                vec_b            = cordic_atan2_hypot_q14($signed({2'b00, rho_xy_q14}), {{2{ez_q14[15]}}, ez_q14});
+                unused_lens_bits = (^vec_a[17:0]) ^ (^vec_b[17:0]);
+                ray_norm_q14     = vec_b[33:18];
+                denom_q14        = (lens_in == 3'd4)
+                                 ? 64'(ez_q14)
+                                 : (64'(ez_q14) + ((64'(xi_q14_in) * 64'($signed({1'b0, ray_norm_q14}))) >>> 14));
+                if (denom_q14 <= 64'sd64) begin
+                    out_valid = 1'b0;
+                end else begin
+                    xn_q14  = (64'(ex_q14) <<< 14) / denom_q14;
+                    yn_q14  = (-64'(ey_q14) <<< 14) / denom_q14;
+                    r2_q14  = (xn_q14 * xn_q14 + yn_q14 * yn_q14) >>> 14;
+                    r4_q14  = (r2_q14 * r2_q14) >>> 14;
+                    r6_q14  = (r4_q14 * r2_q14) >>> 14;
+                    r8_q14  = (r4_q14 * r4_q14) >>> 14;
+                    rad_q14 = 64'sd16384
+                            + ((64'(k1_q14_in) * r2_q14) >>> 14)
+                            + ((64'(k2_q14_in) * r4_q14) >>> 14)
+                            + (((lens_in == 3'd3) ? 64'sd0 : (64'(k3_q14_in) * r6_q14)) >>> 14)
+                            + (((lens_in == 3'd6) ? (64'(k4_q14_in) * r8_q14) : 64'sd0) >>> 14);
+                    xd_q14  = ((xn_q14 * rad_q14) >>> 14)
+                            + ((64'sd2 * 64'(p1_q14_in) * ((xn_q14 * yn_q14) >>> 14)) >>> 14)
+                            + ((64'(p2_q14_in) * (r2_q14 + 64'sd2 * ((xn_q14 * xn_q14) >>> 14))) >>> 14)
+                            + (((lens_in == 3'd6) ? (64'(s1_q14_in) * r2_q14) : 64'sd0) >>> 14);
+                    yd_q14  = ((yn_q14 * rad_q14) >>> 14)
+                            + ((64'(p1_q14_in) * (r2_q14 + 64'sd2 * ((yn_q14 * yn_q14) >>> 14))) >>> 14)
+                            + ((64'sd2 * 64'(p2_q14_in) * ((xn_q14 * yn_q14) >>> 14)) >>> 14)
+                            + (((lens_in == 3'd6) ? (64'(s2_q14_in) * r2_q14) : 64'sd0) >>> 14);
+                    u_num       = ((64'(fx_q8_in) * xd_q14) >>> 14) + 64'(cx_q8_in);
+                    v_num       = ((64'(fy_q8_in) * yd_q14) >>> 14) + 64'(cy_q8_in);
+                    out_u_q16_8 = sat_q16_8(u_num);
+                    out_v_q16_8 = sat_q16_8(v_num);
+                end
             end
-        end else if (cfg_lens == 3'd0) begin
-            // ERP source lens (`64-bit` overflow-free up to 16K source width!)
-            vec_a            = cordic_atan2_hypot_q14({{2{ex_q14[15]}}, ex_q14}, {{2{ez_q14[15]}}, ez_q14});
-            az_q14           = $signed(vec_a[17:0]);
-            rho_xz_q14       = vec_a[33:18];
-            vec_b            = cordic_atan2_hypot_q14({{2{ey_q14[15]}}, ey_q14}, $signed({2'b00, rho_xz_q14}));
-            unused_lens_bits = ^vec_b[33:18];
-            el_q14           = $signed(vec_b[17:0]);
-            u_num            = (((64'(az_q14) + 64'sd51472) * 64'($signed({1'b0, cfg_sw}))) <<< 8) / 64'sd102944 - 64'sd128;
-            v_num            = (((64'sd25736 - 64'(el_q14)) * 64'($signed({1'b0, cfg_sh}))) <<< 8) / 64'sd51472 - 64'sd128;
-            comb_eye_u_q16_8 = sat_q16_8(u_num);
-            comb_eye_v_q16_8 = sat_q16_8(v_num);
-        end else if (cfg_lens == 3'd1) begin
-            // Kannala-Brandt 4-term Equidistant Fisheye: theta_d = theta*(1 + k1*t^2 + k2*t^4 + k3*t^6 + k4*t^8)
-            vec_a            = cordic_atan2_hypot_q14({{2{ey_q14[15]}}, ey_q14}, {{2{ex_q14[15]}}, ex_q14});
-            rho_xy_q14       = vec_a[33:18];
-            vec_b            = cordic_atan2_hypot_q14($signed({2'b00, rho_xy_q14}), {{2{ez_q14[15]}}, ez_q14});
-            unused_lens_bits = (^vec_a[17:0]) ^ (^vec_b[33:18]);
-            theta_q14        = $signed(vec_b[17:0]);
-            t2_q14     = (64'(theta_q14) * 64'(theta_q14)) >>> 14;
-            t4_q14     = (t2_q14 * t2_q14) >>> 14;
-            t6_q14     = (t4_q14 * t2_q14) >>> 14;
-            t8_q14     = (t4_q14 * t4_q14) >>> 14;
-            theta_poly_q14 = 64'sd16384
-                           + ((64'(cal_k1_q14[eye_pass]) * t2_q14) >>> 14)
-                           + ((64'(cal_k2_q14[eye_pass]) * t4_q14) >>> 14)
-                           + ((64'(cal_k3_q14[eye_pass]) * t6_q14) >>> 14)
-                           + ((64'(cal_k4_q14[eye_pass]) * t8_q14) >>> 14);
-            theta_d_q14 = (64'(theta_q14) * theta_poly_q14) >>> 14;
-            if (rho_xy_q14 > 16'd2) begin
-                xd_q14 = (64'(ex_q14) * theta_d_q14) / 64'($signed({1'b0, rho_xy_q14}));
-                yd_q14 = (-64'(ey_q14) * theta_d_q14) / 64'($signed({1'b0, rho_xy_q14}));
-            end else begin
-                xd_q14 = 64'sd0;
-                yd_q14 = 64'sd0;
-            end
-            u_num = ((64'(cal_fx_q8[eye_pass]) * xd_q14) >>> 14) + 64'(cal_cx_q8[eye_pass]);
-            v_num = ((64'(cal_fy_q8[eye_pass]) * yd_q14) >>> 14) + 64'(cal_cy_q8[eye_pass]);
-            comb_eye_u_q16_8 = sat_q16_8(u_num);
-            comb_eye_v_q16_8 = sat_q16_8(v_num);
-        end else begin
-            // Calibrated Pinhole+RadTan (4), Mei (3), and 13-Param OmniRadtanPro (6)
-            vec_a            = cordic_atan2_hypot_q14({{2{ey_q14[15]}}, ey_q14}, {{2{ex_q14[15]}}, ex_q14});
-            rho_xy_q14       = vec_a[33:18];
-            vec_b            = cordic_atan2_hypot_q14($signed({2'b00, rho_xy_q14}), {{2{ez_q14[15]}}, ez_q14});
-            unused_lens_bits = (^vec_a[17:0]) ^ (^vec_b[17:0]);
-            ray_norm_q14     = vec_b[33:18];
-            denom_q14    = (cfg_lens == 3'd4)
-                         ? 64'(ez_q14)
-                         : (64'(ez_q14) + ((64'(cal_xi_q14[eye_pass]) * 64'($signed({1'b0, ray_norm_q14}))) >>> 14));
-            if (denom_q14 <= 64'sd64) begin
-                comb_eye_valid = 1'b0;
-            end else begin
-                xn_q14  = (64'(ex_q14) <<< 14) / denom_q14;
-                yn_q14  = (-64'(ey_q14) <<< 14) / denom_q14;
-                r2_q14  = (xn_q14 * xn_q14 + yn_q14 * yn_q14) >>> 14;
-                r4_q14  = (r2_q14 * r2_q14) >>> 14;
-                r6_q14  = (r4_q14 * r2_q14) >>> 14;
-                r8_q14  = (r4_q14 * r4_q14) >>> 14;
-                rad_q14 = 64'sd16384
-                        + ((64'(cal_k1_q14[eye_pass]) * r2_q14) >>> 14)
-                        + ((64'(cal_k2_q14[eye_pass]) * r4_q14) >>> 14)
-                        + (((cfg_lens == 3'd3) ? 64'sd0 : (64'(cal_k3_q14[eye_pass]) * r6_q14)) >>> 14)
-                        + (((cfg_lens == 3'd6) ? (64'(cal_k4_q14[eye_pass]) * r8_q14) : 64'sd0) >>> 14);
-                xd_q14  = ((xn_q14 * rad_q14) >>> 14)
-                        + ((64'sd2 * 64'(cal_p1_q14[eye_pass]) * ((xn_q14 * yn_q14) >>> 14)) >>> 14)
-                        + ((64'(cal_p2_q14[eye_pass]) * (r2_q14 + 64'sd2 * ((xn_q14 * xn_q14) >>> 14))) >>> 14)
-                        + (((cfg_lens == 3'd6) ? (64'(cal_s1_q14[eye_pass]) * r2_q14) : 64'sd0) >>> 14);
-                yd_q14  = ((yn_q14 * rad_q14) >>> 14)
-                        + ((64'(cal_p1_q14[eye_pass]) * (r2_q14 + 64'sd2 * ((yn_q14 * yn_q14) >>> 14))) >>> 14)
-                        + ((64'sd2 * 64'(cal_p2_q14[eye_pass]) * ((xn_q14 * yn_q14) >>> 14)) >>> 14)
-                        + (((cfg_lens == 3'd6) ? (64'(cal_s2_q14[eye_pass]) * r2_q14) : 64'sd0) >>> 14);
-                u_num   = ((64'(cal_fx_q8[eye_pass]) * xd_q14) >>> 14) + 64'(cal_cx_q8[eye_pass]);
-                v_num   = ((64'(cal_fy_q8[eye_pass]) * yd_q14) >>> 14) + 64'(cal_cy_q8[eye_pass]);
-                comb_eye_u_q16_8 = sat_q16_8(u_num);
-                comb_eye_v_q16_8 = sat_q16_8(v_num);
-            end
+            if (unused_lens_bits) begin end
+            eval_calibrated_eye_lens = {out_valid, out_v_q16_8, out_u_q16_8};
         end
-        if (unused_lens_bits) begin end
-    end
+    endfunction
+
+    wire [48:0] eye_lens_pack = eval_calibrated_eye_lens(
+        cfg_lens, eye_pass, cfg_sw, cfg_sh,
+        ray_wx_q14, ray_wy_q14, ray_wz_q14,
+        ext_lens_en, ext_u_q16_8, ext_v_q16_8, ext_uv_valid,
+        cal_fx_q8[eye_pass], cal_fy_q8[eye_pass], cal_cx_q8[eye_pass], cal_cy_q8[eye_pass],
+        cal_xi_q14[eye_pass], cal_k1_q14[eye_pass], cal_k2_q14[eye_pass],
+        cal_k3_q14[eye_pass], cal_k4_q14[eye_pass], cal_p1_q14[eye_pass],
+        cal_p2_q14[eye_pass], cal_s1_q14[eye_pass], cal_s2_q14[eye_pass]
+    );
+    wire signed [23:0] comb_eye_u_q16_8 = $signed(eye_lens_pack[23:0]);
+    wire signed [23:0] comb_eye_v_q16_8 = $signed(eye_lens_pack[47:24]);
+    wire               comb_eye_valid   = eye_lens_pack[48];
 
     // -------------------------------------------------------------------------
     // 5. NV12 Chroma Phase Alignment -> Corner RGB8 -> 4-Tap RGB8 Bilinear + Seam Blend
@@ -788,31 +877,21 @@ module opennpu_pano_proj_2d #(
     wire [16:0] w10_q16  = one_m_wx * {1'b0, wy_q8};
     wire [16:0] w11_q16  = {1'b0, wx_q8} * {1'b0, wy_q8};
 
-    reg [7:0] bilin_r, bilin_g, bilin_b;
-    always @* begin : g_rgb8_bilinear
-        reg [25:0] acc_r, acc_g, acc_b;
-        if (!sample_valid) begin
-            bilin_r = 8'd0;
-            bilin_g = 8'd0;
-            bilin_b = 8'd0;
-        end else begin
-            acc_r = ({18'd0, corner_rgb8[0][7:0]}   * {9'd0, w00_q16})
-                  + ({18'd0, corner_rgb8[1][7:0]}   * {9'd0, w01_q16})
-                  + ({18'd0, corner_rgb8[2][7:0]}   * {9'd0, w10_q16})
-                  + ({18'd0, corner_rgb8[3][7:0]}   * {9'd0, w11_q16}) + 26'd32768;
-            acc_g = ({18'd0, corner_rgb8[0][15:8]}  * {9'd0, w00_q16})
-                  + ({18'd0, corner_rgb8[1][15:8]}  * {9'd0, w01_q16})
-                  + ({18'd0, corner_rgb8[2][15:8]}  * {9'd0, w10_q16})
-                  + ({18'd0, corner_rgb8[3][15:8]}  * {9'd0, w11_q16}) + 26'd32768;
-            acc_b = ({18'd0, corner_rgb8[0][23:16]} * {9'd0, w00_q16})
-                  + ({18'd0, corner_rgb8[1][23:16]} * {9'd0, w01_q16})
-                  + ({18'd0, corner_rgb8[2][23:16]} * {9'd0, w10_q16})
-                  + ({18'd0, corner_rgb8[3][23:16]} * {9'd0, w11_q16}) + 26'd32768;
-            bilin_r = 8'(acc_r >> 16);
-            bilin_g = 8'(acc_g >> 16);
-            bilin_b = 8'(acc_b >> 16);
-        end
-    end
+    wire [25:0] bilin_acc_r = ({18'd0, corner_rgb8[0][7:0]}   * {9'd0, w00_q16})
+                            + ({18'd0, corner_rgb8[1][7:0]}   * {9'd0, w01_q16})
+                            + ({18'd0, corner_rgb8[2][7:0]}   * {9'd0, w10_q16})
+                            + ({18'd0, corner_rgb8[3][7:0]}   * {9'd0, w11_q16}) + 26'd32768;
+    wire [25:0] bilin_acc_g = ({18'd0, corner_rgb8[0][15:8]}  * {9'd0, w00_q16})
+                            + ({18'd0, corner_rgb8[1][15:8]}  * {9'd0, w01_q16})
+                            + ({18'd0, corner_rgb8[2][15:8]}  * {9'd0, w10_q16})
+                            + ({18'd0, corner_rgb8[3][15:8]}  * {9'd0, w11_q16}) + 26'd32768;
+    wire [25:0] bilin_acc_b = ({18'd0, corner_rgb8[0][23:16]} * {9'd0, w00_q16})
+                            + ({18'd0, corner_rgb8[1][23:16]} * {9'd0, w01_q16})
+                            + ({18'd0, corner_rgb8[2][23:16]} * {9'd0, w10_q16})
+                            + ({18'd0, corner_rgb8[3][23:16]} * {9'd0, w11_q16}) + 26'd32768;
+    wire [7:0]  bilin_r     = sample_valid ? bilin_acc_r[23:16] : 8'd0;
+    wire [7:0]  bilin_g     = sample_valid ? bilin_acc_g[23:16] : 8'd0;
+    wire [7:0]  bilin_b     = sample_valid ? bilin_acc_b[23:16] : 8'd0;
 
     // Complementary Dual-Eye Blend:
     //   - Single eye / pure front (`!need_both_eyes && !eye_pass`) -> current `bilin_*`
@@ -877,9 +956,9 @@ module opennpu_pano_proj_2d #(
                         || ((cmd_lens_model == 3'd2) && !ext_lens_en && (cmd_target_model != 3'd3))
                         || ((cmd_target_model == 3'd3) && (cmd_calib_pa == {PA_W{1'b0}}));
 
-    wire unused_pano_lint_guard = &{1'b0, chroma_byte_pa[0], chroma_next_pa[0],
-                                    luma_line_pa[4:0], chroma_line_pa[4:0], chroma_next_line_pa[4:0],
-                                    cfg_sfmt[2:1]};
+    wire _unused_pano_lint_guard = &{1'b0, chroma_byte_pa[0], chroma_next_pa[0],
+                                     luma_line_pa[4:0], chroma_line_pa[4:0], chroma_next_line_pa[4:0],
+                                     cfg_sfmt[2:1], rd_lo128_q[0]};
 
     integer ti;
     always @(posedge g_clk or negedge rst_n) begin
