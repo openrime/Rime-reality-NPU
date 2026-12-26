@@ -802,8 +802,8 @@ def conv3x3_circular_wrap_x(
     """Reference `3x3` convolution with periodic horizontal (`X`) wrap and vertical (`Y`) clamp (`OP19 wrap_x`)."""
     import numpy as np
 
-    x = np.asarray(feat_nchw, dtype=np.float32)
-    w = np.asarray(weight_oihw, dtype=np.float32)
+    x = np.asarray(feat_nchw, dtype=np.float64)
+    w = np.asarray(weight_oihw, dtype=np.float64)
     if x.ndim != 4 or w.shape[2:] != (3, 3):
         raise ValueError(f"Expected NCHW input and (Co, Ci, 3, 3) weight, got {x.shape} and {w.shape}")
     # Periodic horizontal longitude wrap across +/-180 deg ERP seam + vertical clamp at poles
@@ -812,14 +812,14 @@ def conv3x3_circular_wrap_x(
 
     n, _, h, width = x.shape
     co = w.shape[0]
-    out = np.zeros((n, co, h, width), dtype=np.float32)
+    out = np.zeros((n, co, h, width), dtype=np.float64)
     for ky in range(3):
         for kx in range(3):
             patch = x_pad[:, :, ky : ky + h, kx : kx + width]
-            out += np.einsum("nchw,oc->nohw", patch, w[:, :, ky, kx])
+            out += np.einsum("nchw,oc->nohw", patch, w[:, :, ky, kx], optimize=False)
     if bias is not None:
-        out += np.asarray(bias, dtype=np.float32).reshape(1, -1, 1, 1)
-    return out
+        out += np.asarray(bias, dtype=np.float64).reshape(1, -1, 1, 1)
+    return out.astype(np.float32)
 
 
 # ===========================================================================

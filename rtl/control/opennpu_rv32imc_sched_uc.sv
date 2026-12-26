@@ -90,7 +90,7 @@ module opennpu_rv32imc_sched_uc #(
     // -------------------------------------------------------------------------
     // 1. Sleep / WFI Clock Gating (0 Dynamic Clock Power while Waiting for SQE)
     // -------------------------------------------------------------------------
-    wire wake_cond = fw_boot_wr_en | sqe_valid | (uc_state != UC_WFI_IDLE) | rv32_running;
+    wire wake_cond = fw_boot_wr_en | sqe_valid | (uc_state != UC_WFI_IDLE) | cqe_valid | hw_cmdq_push_valid | rv32_running;
     assign uc_wfi_sleeping = !wake_cond;
 
     wire uc_clk;

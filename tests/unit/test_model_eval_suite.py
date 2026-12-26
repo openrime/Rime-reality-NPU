@@ -44,7 +44,10 @@ class ModelEvalSuiteTests(unittest.TestCase):
         cases_map = {c.name: c for c in discover_cases()}
         for cid in ("raft_optical_flow", "vggt_mobile", "jepa360_panoramic_erp", "pano_surround_6view", "concurrent_preemption"):
             res = run_single_case(cases_map[cid], tier="all", write_reports=False)
-            self.assertTrue(res["overall_passed"], f"{cid} failed evaluation gates")
+            self.assertTrue(
+                res["overall_passed"],
+                f"{cid} failed evaluation gates: {res.get('tier2_quant_and_ppa', {}).get('accuracy_metrics')}",
+            )
             md = render_case_markdown_report(res)
             self.assertIn("Tier-0", md)
             self.assertIn("Tier-1", md)
