@@ -26,6 +26,37 @@ extern "C" {
 #define OPENNPU_JOB_STATIC_VISION      1u /* Multi-stage ResNet / MobileCLIP / ZipDepth / DINOv3 / VGGT */
 #define OPENNPU_JOB_RAFT_FLOW          2u /* RAFT 2D GridSample (OP18) + ConvGRU dynamic loop + OP19 */
 #define OPENNPU_JOB_GEMMA_PLE_DECODE   3u /* Gemma 4 E2B / 4B / 1.5B multi-token PLE + Core 1 PG */
+#define OPENNPU_JOB_PANO_VISION        4u /* OP22 NV12->Phase-Aligned RGB8 Pano Warp + NV12 DDR Writeback + ViT */
+
+/* Panoramic Projection (`OP22`) 16-bit Configuration Bitfields (`sqe.w[1][31:16]`) */
+#define OPENNPU_PANO_TGT_ERP            0u
+#define OPENNPU_PANO_TGT_PINHOLE        1u
+#define OPENNPU_PANO_TGT_UNIFIED_SPHERE 2u
+#define OPENNPU_PANO_TGT_COARSE_MESH    3u /* Post-silicon / DoubleSphere 16x16 control-mesh extension */
+
+#define OPENNPU_PANO_LENS_ERP             0u
+#define OPENNPU_PANO_LENS_EQUIDISTANT     1u
+#define OPENNPU_PANO_LENS_EXT_SLOT        2u /* Reserved lens extension slot (DoubleSphere via mesh/hook) */
+#define OPENNPU_PANO_LENS_MEI             3u
+#define OPENNPU_PANO_LENS_PINHOLE_RADTAN  4u
+#define OPENNPU_PANO_LENS_OMNI_RADTAN_PRO 6u
+
+#define OPENNPU_PANO_SRC_NV12_BT601       0u /* Unified projector input: NV12 (YUV420) BT.601 */
+#define OPENNPU_PANO_SRC_NV12_BT709       1u /* Unified projector input: NV12 (YUV420) BT.709 */
+
+#define OPENNPU_PANO_ONCHIP_RGB8          0u /* Phase-aligned resampled RGB8 -> L2/L1 */
+#define OPENNPU_PANO_ONCHIP_NORM_INT8     1u /* Phase-aligned RGB8 + ImageNet Norm INT8 -> L2/L1 */
+#define OPENNPU_PANO_ONCHIP_NORM_Q88      2u /* Phase-aligned RGB8 + ImageNet Norm Q8.8/BF16 -> L2/L1 */
+
+#define OPENNPU_PANO_CFG_DUAL_EYE         (1u << 12)
+#define OPENNPU_PANO_CFG_WRITE_ONCHIP     (1u << 13)
+#define OPENNPU_PANO_CFG_WRITE_DDR_NV12   (1u << 14)
+#define OPENNPU_PANO_CFG_WRAP_X           (1u << 15)
+
+#define OPENNPU_PANO_PACK_CFG16(tgt, lens, sfmt, dfmt, flags) \
+    ((uint16_t)(((uint32_t)(tgt) & 0x7u) | (((uint32_t)(lens) & 0x7u) << 3) | \
+                (((uint32_t)(sfmt) & 0x7u) << 6) | (((uint32_t)(dfmt) & 0x7u) << 9) | \
+                ((uint32_t)(flags) & 0xF000u)))
 
 /* Priority Classes (`sqe.w[0][15:8]`) - Dual-queue hardware preemption (`0/1` > `>=2`) */
 #define OPENNPU_PRIO_ISP_HARD_RT       0u /* Camera ISP / VIO frame-sync direct hardware trigger */
@@ -89,7 +120,7 @@ typedef struct opennpu_graph_plan_hdr {
 /* 32-Byte Per-Stage Autonomous Schedule Descriptor inside `graph_plan.bin` */
 typedef struct opennpu_graph_stage_desc {
     uint8_t  core_mask;           /* bit0=Core0, bit1=Core1 */
-    uint8_t  dma_async_opcode;    /* 0=none, 17=PLE_GATHER, 18=GRIDSAMPLE_2D, 19=UNFOLD_3X3 */
+    uint8_t  dma_async_opcode;    /* 0=none, 17=PLE_GATHER, 18=GRIDSAMPLE_2D, 19=UNFOLD_3X3, 22=PANO_PROJECT */
     uint8_t  dma_mcast_mode;      /* 0=Core0, 1=Core1, 2=Broadcast both cores */
     uint8_t  barrier_after;       /* 1=Insert dual-core + DMA barrier after stage */
     uint16_t pages;               /* Instruction table pages */

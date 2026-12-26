@@ -30,6 +30,31 @@ int main(void) {
     /* Verify Core 1 dispatch while power-gated is strictly rejected */
     assert(opennpu_cmdq_push_cores(&ring, 0x3U, 0x1000U, 0x2000U, 1U, 99U) < 0);
 
-    printf("[PASS] test_opennpu_asic_cmdq (RAFT 8-iter loop + Gemma 4 PLE + Core 1 PG)\n");
+    /* 3. Test OP22 Panoramic Projection (strictly NV12 input + Coarse-Mesh Extensibility check) */
+    opennpu_cmdq_init(&ring);
+    uint16_t ok_pano_cfg = (uint16_t)(0U | (3U << 3) | (1U << 6) | (1U << 9) | (0xFU << 12));
+    assert(opennpu_cmdq_push_pano_project(&ring, OPENNPU_XBAR_ROUTE_L2, ok_pano_cfg,
+                                          0x0000000110000000ULL, 0x00010000U, 512U, 256U) == 0);
+    /* Non-NV12 source format (>1) must be rejected */
+    uint16_t bad_fmt_cfg = (uint16_t)(0U | (3U << 3) | (2U << 6));
+    assert(opennpu_cmdq_push_pano_project(&ring, OPENNPU_XBAR_ROUTE_L2, bad_fmt_cfg,
+                                          0x0000000110000000ULL, 0x00010000U, 512U, 256U) < 0);
+    /* Unhardened lens slot 2 (DoubleSphere) rejected unless lowered to Coarse-Mesh target (3) */
+    uint16_t raw_dsph_cfg = (uint16_t)(0U | (2U << 3) | (0U << 6));
+    assert(opennpu_cmdq_push_pano_project(&ring, OPENNPU_XBAR_ROUTE_L2, raw_dsph_cfg,
+                                          0x0000000110000000ULL, 0x00010000U, 512U, 256U) < 0);
+    uint16_t mesh_dsph_cfg = (uint16_t)(3U | (2U << 3) | (0U << 6));
+    assert(opennpu_cmdq_push_pano_ext(&ring, true, 1U, 640U, 480U,
+                                      0x0000000120000000ULL, 0x0000000130000000ULL) == 0);
+    assert(opennpu_cmdq_push_pano_project(&ring, OPENNPU_XBAR_ROUTE_L2, mesh_dsph_cfg,
+                                          0x0000000110000000ULL, 0x00010000U, 18U, 2U) == 0);
+    /* Verify lossless 16-bit dst_w=18 & route=3 decode from 128-bit descriptor */
+    const opennpu_cmdq_desc_t *pd = &ring.entries[ring.count - 1U];
+    uint16_t dec_w = (uint16_t)(((pd->w[0] >> 18) & 0x3FFFU) | ((pd->w[2] & 0x3U) << 14));
+    uint8_t  dec_r = (uint8_t)((pd->w[0] >> 16) & 0x3U);
+    assert(dec_w == 18U);
+    assert(dec_r == (uint8_t)OPENNPU_XBAR_ROUTE_L2);
+
+    printf("[PASS] test_opennpu_asic_cmdq (RAFT 8-iter loop + Gemma 4 PLE + Core 1 PG + OP22 Pano)\n");
     return 0;
 }

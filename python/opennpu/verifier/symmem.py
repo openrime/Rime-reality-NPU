@@ -1444,9 +1444,9 @@ def decode_and_validate_record(
 
         elif op in (18, 19) and allow_asic_ext:
             # ASIC Perception Extension on Engine.DMA:
-            #   OP18 = 2D GridSample (Gather + Bilinear Interpolation for RAFT / ZipDepth)
-            #   OP19 = 3x3 Spatial Unfold (for RAFT Convex 8x Upsampling)
-            if (fl >> 5) != 0 or any(a != 0 for a in args[6:]):
+            #   OP18 = 2D GridSample (Gather + Bilinear Interpolation for RAFT / ZipDepth / ERP Wrap-X)
+            #   OP19 = 3x3 Spatial Unfold (for RAFT Convex 8x Upsampling / ERP Circular Wrap-X)
+            if (fl >> 6) != 0 or any(a != 0 for a in args[6:]):
                 raise FormalVerificationError('ILLEGAL_GRIDSAMPLE_FLAGS', f'OP{op} flags={fl:#x}', page=page, cmd=cl)
             if rg != 0 or wg != dma_g_mask:
                 raise FormalVerificationError('BAD_PORT_LEASE', f'OP{op} lease rg={rg:#x} wg={wg:#x}', page=page, cmd=cl)
@@ -1471,6 +1471,99 @@ def decode_and_validate_record(
                 _add_ivs(cmd.reads, 'DDR', [(grid_base, grid_end)])
             _add_ivs(cmd.must_writes, dst_sp, [(dst_sram, sram_end)])
             _add_ivs(cmd.may_writes, dst_sp, [(dst_sram, sram_end)])
+
+        elif op == 22 and allow_asic_ext:
+            # ASIC Panoramic Projection Engine (`OP_DMA_PANO_PROJECT = 22`, Engine.DMA):
+            #   - Unified external input: strictly NV12 (YUV420, BT.601=0 / BT.709=1)
+            #   - Internal phase-aligned RGB8 4-tap bilinear resampling
+            #   - Branch 1 (`write_onchip`): RGB8 / Norm INT8 / Norm Q8.8 -> On-Chip SRAM
+            #   - Branch 2 (`write_ddr`): RGB2YUV Dual-Plane NV12 -> LPDDR for Display / Bring-Up
+            if (fl >> 23) != 0 or any(a != 0 for a in args[9:]):
+                raise FormalVerificationError('ILLEGAL_PANO_FLAGS', f'OP22 flags={fl:#x} or tail args', page=page, cmd=cl)
+            cfg16 = (fl >> 2) & 0xFFFF
+            num_views = (fl >> 18) & 0xF
+            tgt = cfg16 & 0x7
+            lens = (cfg16 >> 3) & 0x7
+            sfmt = (cfg16 >> 6) & 0x7
+            dfmt = (cfg16 >> 9) & 0x7
+            write_onchip = bool(cfg16 & (1 << 13))
+            write_ddr = bool(cfg16 & (1 << 14))
+            if tgt not in (0, 1, 2, 3) or lens not in (0, 1, 2, 3, 4, 6):
+                raise FormalVerificationError('ILLEGAL_PANO_MODEL', f'OP22 tgt={tgt} lens={lens}', page=page, cmd=cl)
+            if sfmt not in (0, 1):
+                raise FormalVerificationError('ILLEGAL_PANO_SRC_FMT', f'OP22 requires NV12 src_fmt in (0,1), got {sfmt}', page=page, cmd=cl)
+            if dfmt not in (0, 1, 2):
+                raise FormalVerificationError('ILLEGAL_PANO_DST_FMT', f'OP22 bad onchip_fmt={dfmt}', page=page, cmd=cl)
+            if lens == 2 and tgt != 3:
+                raise FormalVerificationError(
+                    'UNLOWERED_PANO_EXT_LENS',
+                    'OP22 reserved lens slot 2 (DoubleSphere) requires COARSE_MESH target=3 lowering',
+                    page=page, cmd=cl,
+                )
+            if not (write_onchip or write_ddr):
+                raise FormalVerificationError('ILLEGAL_PANO_OUTPUT_MODE', 'OP22 has neither onchip nor DDR output enabled', page=page, cmd=cl)
+            if write_onchip:
+                if rg != 0 or wg != dma_g_mask:
+                    raise FormalVerificationError('BAD_PORT_LEASE', f'OP22 onchip lease rg={rg:#x} wg={wg:#x}', page=page, cmd=cl)
+            else:
+                if rg != 0 or wg != 0 or (fl & 3) != 0:
+                    raise FormalVerificationError('BAD_PORT_LEASE', f'OP22 DDR-only lease must be rg=0 wg=0 grp=0, got rg={rg:#x} wg={wg:#x}', page=page, cmd=cl)
+            if num_views < 1 or num_views > 8 or (tgt != 1 and num_views != 1):
+                raise FormalVerificationError('BAD_PANO_VIEWS', f'OP22 num_views={num_views} tgt={tgt}', page=page, cmd=cl)
+
+            src_base, dst_sram, dst_ddr, src_hw, dst_hw, pitch, calib_ddr = args[:7]
+            src_h, src_w = (src_hw >> 16) & 0xFFFF, src_hw & 0xFFFF
+            dst_h, dst_w = (dst_hw >> 16) & 0xFFFF, dst_hw & 0xFFFF
+            dual_eye = bool(cfg16 & (1 << 12))
+            if (
+                src_h < 2 or src_w < 2 or dst_h < 2 or dst_w < 2
+                or (src_h & 1) != 0 or (src_w & 1) != 0 or (dst_h & 1) != 0 or (dst_w & 1) != 0
+            ):
+                raise FormalVerificationError('BAD_PANO_GEOM', f'OP22 NV12 dims src=({src_h},{src_w}) dst=({dst_h},{dst_w})', page=page, cmd=cl)
+            if pitch < src_w or ((src_base | dst_sram | dst_ddr | pitch | calib_ddr) & 0xF) != 0:
+                raise FormalVerificationError('BAD_PANO_ALIGN', 'OP22 16B alignment or pitch violation', page=page, cmd=cl)
+            if (not write_onchip and dst_sram != 0) or (not write_ddr and dst_ddr != 0):
+                raise FormalVerificationError('BAD_PANO_ALIGN', 'OP22 disabled branch address must be 0', page=page, cmd=cl)
+
+            nv12_src_rows = src_h + (src_h // 2)
+            src_end = src_base + (nv12_src_rows - 1) * pitch + _ceil16(src_w)
+            if src_end > DDR_LIMIT:
+                raise FormalVerificationError('DDR_OOB', f'OP22 NV12 Y+UV source OOB {src_end:#x}', page=page, cmd=cl)
+            _add_ivs(cmd.reads, 'DDR', [(src_base, src_end)])
+
+            if tgt == 3 and calib_ddr == 0:
+                raise FormalVerificationError('BAD_PANO_MESH_ADDR', 'OP22 COARSE_MESH requires calib_or_mesh_ddr != 0', page=page, cmd=cl)
+            calib_bytes = 2048 if tgt == 3 else (128 if dual_eye else 64)
+            if calib_ddr != 0:
+                calib_end = calib_ddr + calib_bytes
+                if calib_end > DDR_LIMIT:
+                    raise FormalVerificationError('DDR_OOB', f'OP22 calib/mesh OOB {calib_end:#x}', page=page, cmd=cl)
+                _add_ivs(cmd.reads, 'DDR', [(calib_ddr, calib_end)])
+
+            if write_onchip:
+                dst_sp = GROUPS[fl & 3]
+                bpp = 8 if dfmt == 2 else 4
+                onchip_row_pitch = (dst_w * bpp + 31) & ~31
+                onchip_bytes = num_views * dst_h * onchip_row_pitch
+                sram_end = dst_sram + onchip_bytes
+                if sram_end > BANK_LIMITS[dst_sp]:
+                    raise FormalVerificationError('SRAM_OOB', f'OP22 {dst_sp} OOB {sram_end} > {BANK_LIMITS[dst_sp]}', page=page, cmd=cl)
+                _add_ivs(cmd.must_writes, dst_sp, [(dst_sram, sram_end)])
+                _add_ivs(cmd.may_writes, dst_sp, [(dst_sram, sram_end)])
+
+            if write_ddr:
+                nv12_out_bytes = _ceil16(num_views * ((dst_h * dst_w * 3) // 2))
+                ddr_out_end = dst_ddr + nv12_out_bytes
+                if ddr_out_end > DDR_LIMIT:
+                    raise FormalVerificationError('DDR_OOB', f'OP22 NV12 DDR writeback OOB {ddr_out_end:#x}', page=page, cmd=cl)
+                if dst_ddr < src_end and src_base < ddr_out_end:
+                    raise FormalVerificationError('PANO_DDR_ALIAS', 'OP22 NV12 DDR writeback aliases NV12 source', page=page, cmd=cl)
+                if calib_ddr != 0:
+                    c_end = calib_ddr + calib_bytes
+                    if dst_ddr < c_end and calib_ddr < ddr_out_end:
+                        raise FormalVerificationError('PANO_DDR_ALIAS', 'OP22 NV12 DDR writeback aliases calib/mesh LUT', page=page, cmd=cl)
+                _add_ivs(cmd.must_writes, 'DDR', [(dst_ddr, ddr_out_end)])
+                _add_ivs(cmd.may_writes, 'DDR', [(dst_ddr, ddr_out_end)])
 
         elif op in (4, 5):
             if (fl & 4) != 0:
@@ -1603,6 +1696,7 @@ def verify_binary_program(
     total_op18 = 0
     total_op20 = 0
     total_op21 = 0
+    total_op22 = 0
     total_dma_rows_gt_8193 = 0
     total_dma_pipelined_pairs_checked = 0
     total_cross_engine_pairs_checked = 0
@@ -1740,6 +1834,8 @@ def verify_binary_program(
                 total_op18 += 1
             elif dcmd.op == 20:
                 total_op20 += 1
+            elif dcmd.op == 22:
+                total_op22 += 1
             elif dcmd.op == 21:
                 total_op21 += 1
                 rs = (dcmd.op21_meta or {}).get('vstream_stats') or {}
@@ -2011,12 +2107,14 @@ def verify_binary_program(
                         sym_mem['DDR'].write_runs(da, runs)
                         ddr_written_mem.write_runs(da, ((cmd_tag, r * rb, rb),))
             else:
-                # Non-copy compute / OP17 / OP18 / OP21 writes
+                # Non-copy compute / OP17 / OP18 / OP21 / OP22 writes
                 for sp, w_ivs in c.must_writes.items():
                     off = 0
                     for a, b in w_ivs:
                         ln = b - a
                         sym_mem[sp].write_runs(a, ((cmd_tag, off, ln),))
+                        if sp == 'DDR':
+                            ddr_written_mem.write_runs(a, ((cmd_tag, off, ln),))
                         off += ln
 
     if declared_records >= 0 and total_records_decoded != declared_records:
@@ -2034,6 +2132,15 @@ def verify_binary_program(
                 f'Output DDR[{unwritten_out[0]:#x}..{unwritten_out[1]:#x}) inside [{out_addr:#x}..{out_addr + out_bytes:#x}) was never written by OP5!',
             )
 
+    op_hist = dict(
+        op2_pe=total_op2, op2_m1_fold=total_op2_m1_fold, op2_m1_fold_active=total_op2_m1_fold_active,
+        op4_dma=total_op4, op4_win=total_op4_win,
+        op5_store=total_op5, op17_moe=total_op17, op18_pack=total_op18,
+        op20_imem=total_op20, op21_vpu=total_op21,
+    )
+    if asic_ext or total_op22 > 0:
+        op_hist['op22_pano'] = total_op22
+
     return dict(
         passed=True,
         non_circular=True,
@@ -2041,12 +2148,7 @@ def verify_binary_program(
         imem_depth=imem_depth,
         pages=num_pages,
         total_records=total_records_decoded,
-        op_histogram=dict(
-            op2_pe=total_op2, op2_m1_fold=total_op2_m1_fold, op2_m1_fold_active=total_op2_m1_fold_active,
-            op4_dma=total_op4, op4_win=total_op4_win,
-            op5_store=total_op5, op17_moe=total_op17, op18_pack=total_op18,
-            op20_imem=total_op20, op21_vpu=total_op21,
-        ),
+        op_histogram=op_hist,
         dma_rows_gt_8193_count=total_dma_rows_gt_8193,
         dma_pipelined_pairs_checked=total_dma_pipelined_pairs_checked,
         cross_engine_unordered_pairs_checked=total_cross_engine_pairs_checked,

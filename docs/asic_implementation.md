@@ -26,6 +26,7 @@ Complementing the microarchitecture specification [`docs/architecture.md`](archi
    - `2 × 1 MB` Private L1 maps to `32 × (4096×128b)` High-Speed Simple-2P (`1R1W`) macros (`asic/tsmc_n12/sram_macros_n12.json`).
    - `4 MB` Shared L2 maps to `16 × (8192×256b)` High-Density Single-Port (`1RW`) macros (`L2_SHARED_BYTES` parameterizable to `3 MB` if strict N12 die-size capping is chosen).
    - The on-chip `RV32IMC` Autonomous Scheduler Micro-Controller (`u_rv32imc_sched_uc`) adds only `2 × (4096×32b)` (`16 KB ITCM + 16 KB DTCM` = `32 KB` Single-Port `1RW` SRAM) and `~45K` gates (`~0.04 mm²` @ N6 / `~0.09 mm²` @ N12), clock-gated in `WFI` when idle while eliminating `0.4–2.5 ms` per-frame Linux direct-drive scheduling overhead.
+   - The Panoramic Projection Transformer (`u_pano_proj_2d`, `OP22`) integrates a `512 × 256b` (`16 KB`) Single-Port `1RW` Zero-TDP 2D Tile Cache SRAM (`pano_tile_cache_sram_bytes = 16384`) + unrolled shift-add CORDIC & phase-aligned `RGB8` resampler (`~62K` gates, `~0.07 mm²` @ N6 / `~0.14 mm²` @ N12) while preserving the `6 MB` (`6291456 B`) primary compute SRAM macro envelope.
    - Constant VPU SFU and activation PWL tables map to 0-ULP standard-cell combinational `case` ROMs (`opennpu_vpu_sfu8_bram.sv`, `opennpu_simd_act8_rom_fn.svh`).
 2. **Unified Single-Clock Domain & Hierarchical ICG (`rtl/top/opennpu_reset_icg.sv`)**:
    - Merges OpenNPU's FPGA 1:2 `shell_clk` / `matrix_clk` into a single synchronous clock tree (`sys_clk`), eliminating 5 async CDC FIFOs and simplifying CTS.

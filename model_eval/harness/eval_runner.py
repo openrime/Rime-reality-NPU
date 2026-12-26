@@ -20,6 +20,8 @@ CANONICAL_CASE_ORDER = (
     "dinov3_vits16",
     "dinov3_vitb16",
     "vggt_mobile",
+    "jepa360_panoramic_erp",
+    "pano_surround_6view",
     "gemma4_vlm",
     "gemma_1p5b",
     "concurrent_preemption",

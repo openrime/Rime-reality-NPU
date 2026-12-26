@@ -99,7 +99,7 @@ class PrArchitectureGuardTests(unittest.TestCase):
 
         cases_dir = model_eval_dir / "cases"
         case_dirs = [d for d in sorted(cases_dir.iterdir()) if d.is_dir() and d.name != "__pycache__"]
-        self.assertEqual(len(case_dirs), 10)
+        self.assertEqual(len(case_dirs), 12)
         for d in case_dirs:
             self.assertIsNone(re.match(r"^\d+_", d.name), f"Case directory {d.name} must not start with digits_")
 

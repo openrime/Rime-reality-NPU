@@ -76,6 +76,31 @@ def plan(name):
         from ..lowering.perception_vlm_asic import build_gemma_vlm_decode_schedule
         vmap = {"gemma_1p5b_w4": "gemma_1p5b", "gemma4_e2b_w4": "gemma4_e2b", "gemma_4b_w4": "gemma4_4b"}
         row["asic_schedule_template"] = build_gemma_vlm_decode_schedule(variant=vmap[name])
+    elif name == "jepa360_vits16_erp":
+        from ..lowering.panoramic_asic import build_jepa360_panoramic_erp_schedule
+        jplan = build_jepa360_panoramic_erp_schedule()
+        row["asic_schedule_template"] = {
+            "src_nv12_hw": jplan.src_nv12_hw,
+            "erp_hw": jplan.erp_hw,
+            "patch_tokens": jplan.patch_tokens,
+            "pano_cfg16_hex": hex(jplan.pano_cfg16),
+            "l2_erp_rgb8_bytes": jplan.l2_erp_rgb8_bytes,
+            "ddr_display_nv12_bytes": jplan.ddr_display_nv12_bytes,
+            "l2_fits_without_ddr_spill": jplan.l2_fits_without_ddr_spill,
+        }
+    elif name == "vggt_pano_6view":
+        from ..lowering.panoramic_asic import build_pano_surround_6view_schedule
+        pplan = build_pano_surround_6view_schedule()
+        row["asic_schedule_template"] = {
+            "src_erp_nv12_hw": pplan.src_erp_nv12_hw,
+            "view_hw": pplan.view_hw,
+            "num_views": pplan.num_views,
+            "pano_cfg16_hex": hex(pplan.pano_cfg16),
+            "l2_all_views_rgb8_bytes": pplan.l2_all_views_rgb8_bytes,
+            "ddr_display_nv12_bytes": pplan.ddr_display_nv12_bytes,
+            "l2_fits_without_ddr_spill": pplan.l2_fits_without_ddr_spill,
+        }
+        row["precision_contract_audit"] = pplan.precision_contract
     if name in ("resnet18", "resnet50", "mobilenetv2"):
         row["tiny"] = "BF16 synthetic residual CNN block, no checkpoint or hardware measurement"
     if (vision and name != "whisper_tiny") or name == "smolvlm2_256m":

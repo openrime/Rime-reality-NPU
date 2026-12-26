@@ -45,9 +45,20 @@ module opennpu_rv32imc_sched_uc #(
     output reg  [127:0] hw_cmdq_push_desc,
     input  wire         hw_cmdq_busy,
     input  wire         hw_cmdq_stage_irq,
-    // Fast Seg-MMU Context Switch Output & MBIST Hooks
+    input  wire         hw_cmdq_err_flag,
+    // Fast Seg-MMU Context Switch Output, Panoramic Sideband & MBIST Hooks
     output reg  [1:0]   sched_mmu_ctx_sel,
     output wire         uc_wfi_sleeping,
+    output reg  [39:0]  pano_dst_ddr_pa,
+    output reg  [39:0]  pano_calib_ddr_pa,
+    output reg  [15:0]  pano_src_h,
+    output reg  [15:0]  pano_src_w,
+    output reg  [19:0]  pano_src_pitch,
+    output reg  [19:0]  pano_dst_pitch,
+    output reg  [15:0]  pano_sphere_dist_q14,
+    output reg  [3:0]   pano_num_views,
+    output reg  [63:0]  pano_imu_quat_q14,
+    input  wire [31:0]  pano_last_crc32,
     input  wire         mbist_en,
     input  wire         mbist_we,
     input  wire [11:0]  mbist_addr,
@@ -68,7 +79,9 @@ module opennpu_rv32imc_sched_uc #(
         UC_PLE_DECODE_LYR = 4'd9,
         UC_FINAL_BARRIER  = 4'd10,
         UC_WAIT_HW_DONE   = 4'd11,
-        UC_POST_CQE       = 4'd12
+        UC_POST_CQE       = 4'd12,
+        UC_PANO_PROJ_DMA  = 4'd13,
+        UC_PANO_PROJ_BAR  = 4'd14
     } uc_state_e;
 
     uc_state_e uc_state;
@@ -77,7 +90,7 @@ module opennpu_rv32imc_sched_uc #(
     // -------------------------------------------------------------------------
     // 1. Sleep / WFI Clock Gating (0 Dynamic Clock Power while Waiting for SQE)
     // -------------------------------------------------------------------------
-    wire wake_cond = fw_boot_wr_en | sqe_valid | (uc_state != UC_WFI_IDLE) | rv32_running;
+    wire wake_cond = fw_boot_wr_en | sqe_valid | (uc_state != UC_WFI_IDLE) | cqe_valid | hw_cmdq_push_valid | rv32_running;
     assign uc_wfi_sleeping = !wake_cond;
 
     wire uc_clk;
@@ -211,13 +224,14 @@ module opennpu_rv32imc_sched_uc #(
     // Autonomous Sequencer Ready Handshake
     assign sqe_ready = (uc_state == UC_WFI_IDLE) && !fw_boot_wr_en;
 
-    reg [7:0]  j_type, j_prio, j_stages, stg_idx;
-    reg [15:0] j_tag, j_iters_or_toks, tok_idx, j_pages, j_ple_row_b;
+    reg [7:0]  j_type, j_prio, j_stages, j_raw_stages, stg_idx;
+    reg [15:0] j_tag, j_iters_or_toks, j_pano_cfg16, tok_idx, j_pages, j_ple_row_b;
     reg [31:0] j_c0_va, j_c1_va, j_ple_stride;
     reg [39:0] j_ext_pa;
     reg [23:0] j_l1_sram;
     reg [31:0] j_cur_tok_id, ple_fetches_done;
-    reg        preempted_flag;
+    reg        preempted_flag, job_err_flag;
+    reg [1:0]  pano_route_sel;
 
     // Hardware PLE Address Computer: `ple_pa = base + layer * layer_stride + token_id * row_bytes`
     wire [39:0] cur_ple_pa = j_ext_pa
@@ -241,16 +255,30 @@ module opennpu_rv32imc_sched_uc #(
             hw_cmdq_push_desc  <= 128'd0;
             sched_mmu_ctx_sel  <= 2'd0;
             job_cycle_cnt      <= 64'd0;
-            j_type <= 8'd0; j_prio <= 8'd0; j_stages <= 8'd0; stg_idx <= 8'd0;
-            j_tag <= 16'd0; j_iters_or_toks <= 16'd0; tok_idx <= 16'd0;
+            j_type <= 8'd0; j_prio <= 8'd0; j_stages <= 8'd0; j_raw_stages <= 8'd0; stg_idx <= 8'd0;
+            j_tag <= 16'd0; j_iters_or_toks <= 16'd0; j_pano_cfg16 <= 16'd0; tok_idx <= 16'd0;
             j_pages <= 16'd1; j_ple_row_b <= 16'd0;
             j_c0_va <= 32'd0; j_c1_va <= 32'd0; j_ple_stride <= 32'd0;
             j_ext_pa <= 40'd0; j_l1_sram <= 24'd0;
             j_cur_tok_id <= 32'd0; ple_fetches_done <= 32'd0;
             preempted_flag <= 1'b0;
+            job_err_flag <= 1'b0;
+            pano_route_sel <= 2'b11;
+            pano_dst_ddr_pa <= 40'd0;
+            pano_calib_ddr_pa <= 40'd0;
+            pano_src_h <= 16'd0;
+            pano_src_w <= 16'd0;
+            pano_src_pitch <= 20'd0;
+            pano_dst_pitch <= 20'd0;
+            pano_sphere_dist_q14 <= 16'd8192;
+            pano_num_views <= 4'd1;
+            pano_imu_quat_q14 <= {16'd0, 16'd0, 16'd0, 16'd16384};
             for (ri = 0; ri < 32; ri = ri + 1) x_reg[ri] <= 32'd0;
         end else begin
-            if (uc_state != UC_WFI_IDLE) job_cycle_cnt <= job_cycle_cnt + 64'd1;
+            if (uc_state != UC_WFI_IDLE) begin
+                job_cycle_cnt <= job_cycle_cnt + 64'd1;
+                if (hw_cmdq_err_flag) job_err_flag <= 1'b1;
+            end
             if (hw_cmdq_push_valid && hw_cmdq_push_ready) hw_cmdq_push_valid <= 1'b0;
             if (cqe_valid && cqe_ready) cqe_valid <= 1'b0;
 
@@ -275,7 +303,9 @@ module opennpu_rv32imc_sched_uc #(
                         j_tag             <= sqe_data[31:16];
                         sched_mmu_ctx_sel <= sqe_data[33:32];
                         j_stages          <= (sqe_data[47:40] == 8'd0) ? 8'd1 : sqe_data[47:40];
+                        j_raw_stages      <= sqe_data[47:40];
                         j_iters_or_toks   <= (sqe_data[63:48] == 16'd0) ? 16'd1 : sqe_data[63:48];
+                        j_pano_cfg16      <= sqe_data[63:48];
                         j_c0_va           <= sqe_data[95:64];
                         j_c1_va           <= sqe_data[127:96];
                         j_ext_pa          <= {sqe_data[167:160], sqe_data[159:128]};
@@ -284,19 +314,57 @@ module opennpu_rv32imc_sched_uc #(
                         j_pages           <= (sqe_data[239:224] == 16'd0) ? 16'd1 : sqe_data[239:224];
                         j_ple_row_b       <= sqe_data[255:240];
                         j_cur_tok_id      <= sqe_data[287:256];
-                        stg_idx           <= 8'd0;
-                        tok_idx           <= 16'd0;
-                        ple_fetches_done  <= 32'd0;
-                        preempted_flag    <= 1'b0;
-                        job_cycle_cnt     <= 64'd0;
-                        uc_state          <= UC_DECODE_SQE;
+                        pano_dst_ddr_pa      <= {sqe_data[295:288], sqe_data[287:256]};
+                        pano_src_w           <= sqe_data[311:296];
+                        pano_src_h           <= sqe_data[335:320];
+                        pano_num_views       <= (sqe_data[243:240] == 4'd0) ? 4'd1 : sqe_data[243:240];
+                        pano_imu_quat_q14    <= {sqe_data[399:384], sqe_data[383:352], sqe_data[351:336]};
+                        pano_sphere_dist_q14 <= (sqe_data[415:400] == 16'd0) ? 16'd8192 : sqe_data[415:400];
+                        pano_calib_ddr_pa    <= {sqe_data[455:448], sqe_data[447:416]};
+                        pano_dst_pitch       <= {4'd0, sqe_data[471:456]};
+                        pano_route_sel       <= (sqe_data[473:472] == 2'd0) ? 2'b11 : (sqe_data[473:472] - 2'd1);
+                        pano_src_pitch       <= sqe_data[499:480];
+                        stg_idx              <= 8'd0;
+                        tok_idx              <= 16'd0;
+                        ple_fetches_done     <= 32'd0;
+                        preempted_flag       <= 1'b0;
+                        job_err_flag         <= 1'b0;
+                        job_cycle_cnt        <= 64'd0;
+                        uc_state             <= UC_DECODE_SQE;
                     end
                 end
 
                 UC_DECODE_SQE: begin
                     if (j_type == 8'd2)      uc_state <= UC_RAFT_LOOP_HDR;
                     else if (j_type == 8'd3) uc_state <= UC_PLE_PG_CORE1;
+                    else if (j_type == 8'd4) uc_state <= UC_PANO_PROJ_DMA;
                     else                     uc_state <= UC_VISION_STAGE;
+                end
+
+                // 4. Panoramic Projection (`OP22`): Exact 128-bit descriptor carrying full 16-bit `dst_w` & `dst_h`
+                UC_PANO_PROJ_DMA: begin
+                    if (!hw_cmdq_push_valid) begin
+                        hw_cmdq_push_valid <= 1'b1;
+                        hw_cmdq_push_desc  <= {j_ple_stride[31:16],
+                                               j_pano_cfg16[15:8], j_ext_pa[39:32],
+                                               j_pano_cfg16[7:0],  j_l1_sram[23:2], j_ple_stride[15:14],
+                                               j_ext_pa[31:0],
+                                               j_ple_stride[13:0], pano_route_sel, 8'd22, 8'h02};
+                        uc_state           <= UC_PANO_PROJ_BAR;
+                    end
+                end
+
+                UC_PANO_PROJ_BAR: begin
+                    if (j_raw_stages == 8'd0 || j_c0_va == 32'd0) begin
+                        // Standalone DDR NV12 Post-Silicon Bring-Up or Display-Only Projection
+                        tok_idx  <= 16'd1;
+                        uc_state <= UC_FINAL_BARRIER;
+                    end else if (!hw_cmdq_push_valid) begin
+                        hw_cmdq_push_valid <= 1'b1;
+                        hw_cmdq_push_desc  <= {112'd0, 8'h04, 8'h24}; // DMA Barrier before Core 0/1 ViT stages
+                        tok_idx            <= {8'd0, j_stages};
+                        uc_state           <= UC_VISION_STAGE;
+                    end
                 end
 
                 // 1. Multi-Stage Static Vision Graph (`ResNet-50`, `MobileCLIP`, `ZipDepth`, `DINOv3`, `VGGT`)
@@ -416,6 +484,9 @@ module opennpu_rv32imc_sched_uc #(
                 end
 
                 UC_WAIT_HW_DONE: begin
+                    if (hw_cmdq_err_flag) begin
+                        job_err_flag <= 1'b1;
+                    end
                     if (hw_cmdq_stage_irq) begin
                         uc_state <= UC_POST_CQE;
                     end
@@ -423,19 +494,22 @@ module opennpu_rv32imc_sched_uc #(
 
                 UC_POST_CQE: begin
                     // Pack 32-Byte Completion Queue Entry (CQE):
-                    //   w[0]: [15:0]=job_tag, [23:16]=status (0=OK, 1=PREEMPTED_YIELD), [31:24]=mmu_ctx
+                    //   w[0]: [15:0]=job_tag, [23:16]=status (0=OK, 1=PREEMPTED_YIELD, 2=ERR_BAD_PLAN/AXI), [31:24]=mmu_ctx
                     //   w[1]: tokens_or_stages_completed
                     //   w[2..3]: 64-bit on-chip hardware cycle counter
                     //   w[4]: ple_fetches_done
                     //   w[5]: last_sampled_token_id
                     if (!cqe_valid) begin
                         cqe_valid <= 1'b1;
-                        cqe_data  <= {64'd0,
+                        cqe_data  <= {32'd0,
+                                      (j_type == 8'd4) ? pano_last_crc32 : 32'd0,
                                       j_cur_tok_id,
                                       ple_fetches_done,
                                       job_cycle_cnt,
-                                      {16'd0, tok_idx},
-                                      {6'd0, sched_mmu_ctx_sel, 7'd0, preempted_flag, j_tag}};
+                                      {16'd0, (j_type == 8'd1) ? {8'd0, j_stages} : tok_idx},
+                                      {6'd0, sched_mmu_ctx_sel,
+                                       job_err_flag ? 8'd2 : {7'd0, preempted_flag},
+                                       j_tag}};
                         uc_state  <= UC_WFI_IDLE;
                     end
                 end

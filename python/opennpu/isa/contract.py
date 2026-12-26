@@ -50,9 +50,10 @@ OP_DMA_LOAD = 4
 OP_DMA_STORE = 5
 OP_DMA_INDEXED_ROW = 17
 OP_DMA_GRIDSAMPLE = 18   # ASIC Perception Extension (`Engine.DMA`): 2D Gather + Bilinear Interpolation (RAFT / ZipDepth)
-OP_DMA_UNFOLD3X3 = 19    # ASIC Perception Extension (`Engine.DMA`): 3x3 Spatial Unfold (RAFT Convex 8x Upsample)
+OP_DMA_UNFOLD3X3 = 19    # ASIC Perception Extension (`Engine.DMA`): 3x3 Spatial Unfold (RAFT Convex 8x Upsample / ERP Wrap-X)
 OP_VPU_LOAD_IMEM = 20
 OP_VPU_LAUNCH = 21
+OP_DMA_PANO_PROJECT = 22 # ASIC Panoramic Projection Engine (`Engine.DMA`): NV12 -> Phase-Aligned RGB8 Resample -> L2 + NV12 DDR
 OP_MICROLOOP_1D = 32
 OP_MICROLOOP_2D = 33
 OP_CMDQ_LOOP_CTRL = 34   # ASIC Hardware Command Queue: Autonomous iterative loop (RAFT 6-12 ConvGRU iters)
@@ -1463,7 +1464,96 @@ OP18_GS_FLAG_DST_GROUP_MASK = 0x3       # bits [1:0]: destination group (0=W0, 1
 OP18_GS_FLAG_CLAMP_BORDER = 1 << 2      # 0 = zero-pad OOB, 1 = clamp border
 OP18_GS_FLAG_DTYPE_INT8 = 1 << 3        # 0 = 16-bit BF16/Q8.8, 1 = signed INT8 -> 16-bit Q8.8 out
 OP18_GS_FLAG_MCAST_BOTH = 1 << 4        # 1 = 1-to-2 broadcast sampled tensor to Core 0 & Core 1
-OP18_GS_VALID_FLAGS_MASK = 0x1F
+OP18_GS_FLAG_WRAP_X = 1 << 5            # 1 = periodic horizontal longitude wrap across +/-180 deg ERP seam
+OP18_GS_VALID_FLAGS_MASK = 0x3F
+
+# Panoramic Projection Transformer (`OP22 = OP_DMA_PANO_PROJECT`, `Engine.DMA`) Constants
+PANO_TGT_ERP = 0
+PANO_TGT_PINHOLE = 1
+PANO_TGT_UNIFIED_SPHERE = 2
+PANO_TGT_COARSE_MESH = 3                # 16x16 Q16.8 Control-Mesh extensibility slot (e.g. DoubleSphere lowering)
+
+PANO_LENS_ERP = 0
+PANO_LENS_EQUIDISTANT = 1
+PANO_LENS_EXT_SLOT = 2                  # Reserved lens extension slot (DoubleSphere; requires COARSE_MESH lowering)
+PANO_LENS_MEI = 3
+PANO_LENS_PINHOLE_RADTAN = 4
+PANO_LENS_OMNI_RADTAN_PRO = 6
+
+PANO_SRC_NV12_BT601 = 0                 # Unified external projector input: NV12 (YUV420) BT.601
+PANO_SRC_NV12_BT709 = 1                 # Unified external projector input: NV12 (YUV420) BT.709
+
+PANO_ONCHIP_RGB8 = 0                    # Phase-aligned resampled RGB8 -> Shared L2 / Core L1
+PANO_ONCHIP_NORM_INT8 = 1               # Phase-aligned RGB8 + fused ImageNet Norm INT8 -> L2 / Core L1
+PANO_ONCHIP_NORM_Q88 = 2                # Phase-aligned RGB8 + fused ImageNet Norm Q8.8/BF16 -> L2 / Core L1
+
+PANO_CFG_DUAL_EYE = 1 << 12
+PANO_CFG_WRITE_ONCHIP = 1 << 13
+PANO_CFG_WRITE_DDR_NV12 = 1 << 14
+PANO_CFG_WRAP_X = 1 << 15
+PANO_VALID_FLAGS_MASK = (1 << 23) - 1
+
+
+def pack_pano_cfg16(
+    *,
+    target_model: int = PANO_TGT_ERP,
+    lens_model: int = PANO_LENS_EQUIDISTANT,
+    src_fmt: int = PANO_SRC_NV12_BT601,
+    onchip_fmt: int = PANO_ONCHIP_RGB8,
+    dual_eye: bool = False,
+    write_onchip: bool = True,
+    write_ddr_nv12: bool = False,
+    wrap_x: bool = True,
+) -> int:
+    """Pack the 16-bit `pano_cfg16` word shared by RTL (`opennpu_cmd_queue.sv`), RV32 FW, and `OP22`."""
+    if target_model not in (PANO_TGT_ERP, PANO_TGT_PINHOLE, PANO_TGT_UNIFIED_SPHERE, PANO_TGT_COARSE_MESH):
+        raise ValueError(f'Invalid panoramic target_model {target_model!r}')
+    if lens_model not in (
+        PANO_LENS_ERP,
+        PANO_LENS_EQUIDISTANT,
+        PANO_LENS_EXT_SLOT,
+        PANO_LENS_MEI,
+        PANO_LENS_PINHOLE_RADTAN,
+        PANO_LENS_OMNI_RADTAN_PRO,
+    ):
+        raise ValueError(f'Invalid panoramic lens_model {lens_model!r}')
+    if src_fmt not in (PANO_SRC_NV12_BT601, PANO_SRC_NV12_BT709):
+        raise ValueError(
+            f'OP22 strictly accepts NV12 (YUV420) external input (0=BT.601, 1=BT.709), got src_fmt={src_fmt!r}'
+        )
+    if onchip_fmt not in (PANO_ONCHIP_RGB8, PANO_ONCHIP_NORM_INT8, PANO_ONCHIP_NORM_Q88):
+        raise ValueError(f'Invalid panoramic onchip_fmt {onchip_fmt!r}')
+    if not (write_onchip or write_ddr_nv12):
+        raise ValueError('OP22 requires at least one active output branch (write_onchip or write_ddr_nv12)')
+    if lens_model == PANO_LENS_EXT_SLOT and target_model != PANO_TGT_COARSE_MESH:
+        raise ValueError(
+            'Reserved lens slot 2 (DoubleSphere) must be lowered to target_model=PANO_TGT_COARSE_MESH (3)'
+        )
+    return (
+        (target_model & 0x7)
+        | ((lens_model & 0x7) << 3)
+        | ((src_fmt & 0x7) << 6)
+        | ((onchip_fmt & 0x7) << 9)
+        | (PANO_CFG_DUAL_EYE if dual_eye else 0)
+        | (PANO_CFG_WRITE_ONCHIP if write_onchip else 0)
+        | (PANO_CFG_WRITE_DDR_NV12 if write_ddr_nv12 else 0)
+        | (PANO_CFG_WRAP_X if wrap_x else 0)
+    )
+
+
+def unpack_pano_cfg16(cfg16: int) -> dict[str, Any]:
+    """Unpack and validate a 16-bit `pano_cfg16` configuration word."""
+    _check_range(cfg16, 0, 0xFFFF, 'pano_cfg16')
+    return {
+        'target_model': cfg16 & 0x7,
+        'lens_model': (cfg16 >> 3) & 0x7,
+        'src_fmt': (cfg16 >> 6) & 0x7,
+        'onchip_fmt': (cfg16 >> 9) & 0x7,
+        'dual_eye': bool(cfg16 & PANO_CFG_DUAL_EYE),
+        'write_onchip': bool(cfg16 & PANO_CFG_WRITE_ONCHIP),
+        'write_ddr_nv12': bool(cfg16 & PANO_CFG_WRITE_DDR_NV12),
+        'wrap_x': bool(cfg16 & PANO_CFG_WRAP_X),
+    }
 
 
 def encode_op18_dma_gridsample(
@@ -1479,6 +1569,7 @@ def encode_op18_dma_gridsample(
     clamp_border: bool = False,
     dtype_int8: bool = False,
     mcast_both: bool = False,
+    wrap_x: bool = False,
 ) -> tuple[int, ...]:
     """Encode a 64-byte (`14 x uint32`) `OP18 OP_DMA_GRIDSAMPLE` descriptor (`Engine.DMA`)."""
     groups = ('W0', 'W1', 'X0', 'X1')
@@ -1505,6 +1596,7 @@ def encode_op18_dma_gridsample(
         | (OP18_GS_FLAG_CLAMP_BORDER if clamp_border else 0)
         | (OP18_GS_FLAG_DTYPE_INT8 if dtype_int8 else 0)
         | (OP18_GS_FLAG_MCAST_BOTH if mcast_both else 0)
+        | (OP18_GS_FLAG_WRAP_X if wrap_x else 0)
     )
     hw_packed = ((in_h & 0xFFFF) << 16) | (in_w & 0xFFFF)
     return (
@@ -1545,6 +1637,7 @@ def decode_op18_dma_gridsample(payload: tuple[int, ...]) -> dict[str, Any]:
         'clamp_border': bool(flags & OP18_GS_FLAG_CLAMP_BORDER),
         'dtype_int8': bool(flags & OP18_GS_FLAG_DTYPE_INT8),
         'mcast_both': bool(flags & OP18_GS_FLAG_MCAST_BOTH),
+        'wrap_x': bool(flags & OP18_GS_FLAG_WRAP_X),
         'feat_base_byte': feat_base,
         'dst_sram_byte': dst_sram,
         'grid_base_byte': grid_base,
@@ -1567,8 +1660,9 @@ def encode_op19_dma_unfold3x3(
     in_w: int,
     feat_row_pitch: int,
     clamp_border: bool = False,
+    wrap_x: bool = False,
 ) -> tuple[int, ...]:
-    """Encode a 64-byte `OP19 OP_DMA_UNFOLD3X3` descriptor (`Engine.DMA`) for RAFT Convex Upsampling."""
+    """Encode a 64-byte `OP19 OP_DMA_UNFOLD3X3` descriptor (`Engine.DMA`) for RAFT / ERP Circular Unfold."""
     groups = ('W0', 'W1', 'X0', 'X1')
     if dst_group not in groups:
         raise ValueError(f'OP19 dst_group must be in {groups}, got {dst_group!r}')
@@ -1580,7 +1674,11 @@ def encode_op19_dma_unfold3x3(
     _check_range(num_pixels, 1, 0xFFFF, 'num_pixels')
     if (feat_base_byte | dst_sram_byte | feat_row_pitch) & 0xF:
         raise ValueError('OP19 addresses and pitch must be 16-byte aligned')
-    flags = groups.index(dst_group) | (OP18_GS_FLAG_CLAMP_BORDER if clamp_border else 0)
+    flags = (
+        groups.index(dst_group)
+        | (OP18_GS_FLAG_CLAMP_BORDER if clamp_border else 0)
+        | (OP18_GS_FLAG_WRAP_X if wrap_x else 0)
+    )
     hw_packed = ((in_h & 0xFFFF) << 16) | (in_w & 0xFFFF)
     return (
         OP_DMA_UNFOLD3X3,
@@ -1593,6 +1691,182 @@ def encode_op19_dma_unfold3x3(
         feat_row_pitch,
         0, 0, 0, 0, 0, 0,
     )
+
+
+def encode_op22_dma_pano_project(
+    *,
+    dst_group: str = 'X0',
+    src_nv12_base_byte: int,
+    dst_sram_byte: int = 0,
+    dst_nv12_ddr_byte: int = 0,
+    src_h: int,
+    src_w: int,
+    dst_h: int,
+    dst_w: int,
+    src_row_pitch: int,
+    target_model: int = PANO_TGT_ERP,
+    lens_model: int = PANO_LENS_EQUIDISTANT,
+    src_fmt: int = PANO_SRC_NV12_BT601,
+    onchip_fmt: int = PANO_ONCHIP_RGB8,
+    dual_eye: bool = False,
+    write_onchip: bool = True,
+    write_ddr_nv12: bool = False,
+    wrap_x: bool = True,
+    num_views: int = 1,
+    mcast_both: bool = False,
+    calib_or_mesh_ddr_byte: int = 0,
+    imu_quat_wxyz_q14: tuple[int, int, int, int] = (16384, 0, 0, 0),
+) -> tuple[int, ...]:
+    """Encode a 64-byte (`14 x uint32`) `OP22 OP_DMA_PANO_PROJECT` descriptor (`Engine.DMA`).
+
+    Unified external input is strictly `NV12 (YUV420)` (`src_fmt` in `{0=BT.601, 1=BT.709}`).
+    Internal resampling operates in phase-aligned `RGB8` (compensating `NV12` chroma siting phase
+    at all 4 bilinear corners before `Q0.16` 4-tap interpolation and dual-eye seam blending),
+    feeding:
+      - Branch 1 (`write_onchip=True`): Phase-aligned `RGB8` or fused normalized `INT8`/`Q8.8` -> L1/L2.
+      - Branch 2 (`write_ddr_nv12=True`): `RGB2YUV` dual-plane `NV12` -> LPDDR for Display / Bring-Up.
+    """
+    groups = ('W0', 'W1', 'X0', 'X1')
+    if dst_group not in groups:
+        raise ValueError(f'OP22 dst_group must be in {groups}, got {dst_group!r}')
+    cfg16 = pack_pano_cfg16(
+        target_model=target_model,
+        lens_model=lens_model,
+        src_fmt=src_fmt,
+        onchip_fmt=onchip_fmt,
+        dual_eye=dual_eye,
+        write_onchip=write_onchip,
+        write_ddr_nv12=write_ddr_nv12,
+        wrap_x=wrap_x,
+    )
+    _check_range(num_views, 1, 8, 'num_views')
+    if target_model != PANO_TGT_PINHOLE and num_views != 1:
+        raise ValueError(f'OP22 num_views > 1 requires target_model=PANO_TGT_PINHOLE, got target={target_model}')
+    for nm, val in (
+        ('src_nv12_base_byte', src_nv12_base_byte),
+        ('dst_sram_byte', dst_sram_byte),
+        ('dst_nv12_ddr_byte', dst_nv12_ddr_byte),
+        ('src_row_pitch', src_row_pitch),
+        ('calib_or_mesh_ddr_byte', calib_or_mesh_ddr_byte),
+    ):
+        _check_u32(val, nm)
+        if val % 16 != 0:
+            raise ValueError(f'OP22 {nm} must be 16-byte aligned, got {val:#x}')
+    if not write_onchip and dst_sram_byte != 0:
+        raise ValueError('OP22 dst_sram_byte must be 0 when write_onchip=False')
+    if not write_ddr_nv12 and dst_nv12_ddr_byte != 0:
+        raise ValueError('OP22 dst_nv12_ddr_byte must be 0 when write_ddr_nv12=False')
+    if target_model == PANO_TGT_COARSE_MESH and calib_or_mesh_ddr_byte == 0:
+        raise ValueError('OP22 PANO_TGT_COARSE_MESH requires non-zero 16B-aligned calib_or_mesh_ddr_byte')
+
+    _check_range(src_h, 2, 0xFFFE, 'src_h')
+    _check_range(src_w, 2, 0xFFFE, 'src_w')
+    _check_range(dst_h, 2, 0xFFFE, 'dst_h')
+    _check_range(dst_w, 2, 0xFFFE, 'dst_w')
+    if (src_h & 1) or (src_w & 1) or (dst_h & 1) or (dst_w & 1):
+        raise ValueError(
+            f'OP22 NV12 requires even heights and even widths, got src=({src_h},{src_w}) dst=({dst_h},{dst_w})'
+        )
+    if src_row_pitch < src_w:
+        raise ValueError(f'OP22 src_row_pitch {src_row_pitch} < src_w {src_w}')
+    if len(imu_quat_wxyz_q14) != 4:
+        raise ValueError('OP22 imu_quat_wxyz_q14 must be a 4-tuple (qw, qx, qy, qz) in signed Q2.14')
+    qw, qx, qy, qz = (int(v) & 0xFFFF for v in imu_quat_wxyz_q14)
+
+    grp_idx = groups.index(dst_group) if write_onchip else 0
+    flags = (
+        grp_idx
+        | (cfg16 << 2)
+        | ((num_views & 0xF) << 18)
+        | ((1 << 22) if mcast_both else 0)
+    )
+    src_hw = ((src_h & 0xFFFF) << 16) | (src_w & 0xFFFF)
+    dst_hw = ((dst_h & 0xFFFF) << 16) | (dst_w & 0xFFFF)
+    imu_lo = (qx << 16) | qw
+    imu_hi = (qz << 16) | qy
+    return (
+        OP_DMA_PANO_PROJECT,
+        flags,
+        src_nv12_base_byte,
+        dst_sram_byte,
+        dst_nv12_ddr_byte,
+        src_hw,
+        dst_hw,
+        src_row_pitch,
+        calib_or_mesh_ddr_byte,
+        imu_lo,
+        imu_hi,
+        0, 0, 0,
+    )
+
+
+def decode_op22_dma_pano_project(payload: tuple[int, ...]) -> dict[str, Any]:
+    """Decode & validate a 14-word `OP22 OP_DMA_PANO_PROJECT` descriptor (`Engine.DMA`)."""
+    if len(payload) != 14:
+        raise ValueError(f'OP22 payload length must be 14, got {len(payload)}')
+    op, flags, src_base, dst_sram, dst_ddr, src_hw, dst_hw, pitch, calib_ddr, imu_lo, imu_hi, *tail = payload
+    if op != OP_DMA_PANO_PROJECT:
+        raise ValueError(f'Expected OP22 ({OP_DMA_PANO_PROJECT}), got {op}')
+    if flags & ~PANO_VALID_FLAGS_MASK or any(w != 0 for w in tail):
+        raise ValueError(f'OP22 illegal reserved flags {flags:#x} or non-zero tail {tail}')
+    cfg16 = (flags >> 2) & 0xFFFF
+    cfg = unpack_pano_cfg16(cfg16)
+    # Re-validate through pack_pano_cfg16 to enforce NV12-only & extension-slot invariants
+    pack_pano_cfg16(**cfg)
+    num_views = (flags >> 18) & 0xF
+    _check_range(num_views, 1, 8, 'num_views')
+    if cfg['target_model'] != PANO_TGT_PINHOLE and num_views != 1:
+        raise ValueError('OP22 num_views > 1 is only valid for PANO_TGT_PINHOLE')
+    src_h, src_w = (src_hw >> 16) & 0xFFFF, src_hw & 0xFFFF
+    dst_h, dst_w = (dst_hw >> 16) & 0xFFFF, dst_hw & 0xFFFF
+    if src_h < 2 or src_w < 2 or dst_h < 2 or dst_w < 2 or (src_h & 1) or (src_w & 1) or (dst_h & 1) or (dst_w & 1):
+        raise ValueError(f'OP22 invalid NV12 geometry src=({src_h},{src_w}) dst=({dst_h},{dst_w})')
+    if pitch < src_w or ((src_base | dst_sram | dst_ddr | pitch | calib_ddr) & 0xF):
+        raise ValueError('OP22 16-byte alignment or row_pitch violation')
+    if not cfg['write_onchip'] and dst_sram != 0:
+        raise ValueError('OP22 dst_sram_byte must be 0 when write_onchip=False')
+    if not cfg['write_ddr_nv12'] and dst_ddr != 0:
+        raise ValueError('OP22 dst_nv12_ddr_byte must be 0 when write_ddr_nv12=False')
+    if cfg['target_model'] == PANO_TGT_COARSE_MESH and calib_ddr == 0:
+        raise ValueError('OP22 PANO_TGT_COARSE_MESH requires non-zero calib_or_mesh_ddr_byte')
+
+    def _s16(u: int) -> int:
+        return u - 0x10000 if (u & 0x8000) else u
+
+    groups = ('W0', 'W1', 'X0', 'X1')
+    bpp = 8 if cfg['onchip_fmt'] == PANO_ONCHIP_NORM_Q88 else 4
+    onchip_row_pitch = align(dst_w * bpp, 32)
+    onchip_bytes = num_views * dst_h * onchip_row_pitch if cfg['write_onchip'] else 0
+    nv12_ddr_bytes = align(num_views * ((dst_h * dst_w * 3) // 2), 16) if cfg['write_ddr_nv12'] else 0
+    nv12_src_rows = src_h + (src_h // 2)
+    src_span_bytes = (nv12_src_rows - 1) * pitch + align(src_w, 16)
+    return {
+        'op': op,
+        'flags': flags,
+        'dst_group': groups[flags & 3],
+        'pano_cfg16': cfg16,
+        **cfg,
+        'num_views': num_views,
+        'mcast_both': bool(flags & (1 << 22)),
+        'src_nv12_base_byte': src_base,
+        'dst_sram_byte': dst_sram,
+        'dst_nv12_ddr_byte': dst_ddr,
+        'src_h': src_h,
+        'src_w': src_w,
+        'dst_h': dst_h,
+        'dst_w': dst_w,
+        'src_row_pitch': pitch,
+        'calib_or_mesh_ddr_byte': calib_ddr,
+        'imu_quat_wxyz_q14': (
+            _s16(imu_lo & 0xFFFF),
+            _s16((imu_lo >> 16) & 0xFFFF),
+            _s16(imu_hi & 0xFFFF),
+            _s16((imu_hi >> 16) & 0xFFFF),
+        ),
+        'onchip_out_bytes': onchip_bytes,
+        'nv12_ddr_out_bytes': nv12_ddr_bytes,
+        'nv12_src_span_bytes': src_span_bytes,
+    }
 
 
 def encode_asic_op2_flags(
@@ -1656,4 +1930,17 @@ def encode_cmdq_descriptor_128b(
     if kind == 'SET_CORE1_PG':
         w0 = 0x25 | ((1 << 8) if sleep_core1 else 0)
         return _st.pack('<4I', w0, 0, 0, 0)
+    if kind == 'DISPATCH_PANO_DMA':
+        # Lossless 128-bit descriptor matching `opennpu_cmd_queue.sv` DISPATCH_DMA (`0x02`) + `OP22`
+        # w0: [7:0]=0x02, [15:8]=22, [17:16]=route, [31:18]=dst_w[13:0]
+        # w2: [1:0]=dst_w[15:14], [23:2]=onchip_addr[23:2], [31:24]=pano_cfg16[7:0]
+        # w3: [7:0]=src_pa[39:32], [15:8]=pano_cfg16[15:8], [31:16]=dst_h[15:0]
+        dst_w = max(2, pages & 0xFFFE)
+        w0 = 0x02 | (OP_DMA_PANO_PROJECT << 8) | ((core_mask & 0x3) << 16) | ((dst_w & 0x3FFF) << 18)
+        w2 = ((dst_w >> 14) & 0x3) | (c1_table_addr & 0x00FFFFFC) | ((tag & 0xFF) << 24)
+        w3 = (iter_count & 0xFFFF) << 16 | (((tag >> 8) & 0xFF) << 8)
+        return _st.pack('<4I', w0, c0_table_addr & 0xFFFFFFFF, w2, w3)
+    if kind == 'SET_PANO_EXT':
+        w0 = 0x26 | (1 << 8) | ((core_mask & 0xF) << 12) | ((pages & 0xFFFF) << 16)
+        return _st.pack('<4I', w0, c0_table_addr & 0xFFFFFFFF, c1_table_addr & 0xFFFFFFFF, iter_count & 0xFFFF)
     raise ValueError(f'Unknown Hardware Command Queue descriptor kind {kind!r}')

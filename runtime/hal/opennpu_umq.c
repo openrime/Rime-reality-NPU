@@ -218,6 +218,66 @@ void opennpu_umq_build_gemma_ple_sqe(opennpu_umq_sqe_t *sqe,
     sqe->w[8] = initial_token_id;
 }
 
+void opennpu_umq_build_pano_vision_sqe(opennpu_umq_sqe_t *sqe,
+                                       uint16_t job_tag,
+                                       uint8_t prio_class,
+                                       uint8_t mmu_ctx,
+                                       uint16_t pano_cfg16,
+                                       uint8_t num_vision_stages,
+                                       uint8_t num_views,
+                                       uint64_t src_nv12_ddr_pa,
+                                       uint16_t src_w,
+                                       uint16_t src_h,
+                                       uint32_t dst_onchip_sram,
+                                       uint64_t dst_nv12_ddr_pa,
+                                       uint16_t dst_w,
+                                       uint16_t dst_h,
+                                       const int16_t imu_quat_wxyz_q14[4],
+                                       uint32_t c0_base_va,
+                                       uint32_t c1_base_va,
+                                       uint16_t pages_per_stage)
+{
+    int16_t qw = (imu_quat_wxyz_q14 != NULL) ? imu_quat_wxyz_q14[0] : (int16_t)16384;
+    int16_t qx = (imu_quat_wxyz_q14 != NULL) ? imu_quat_wxyz_q14[1] : (int16_t)0;
+    int16_t qy = (imu_quat_wxyz_q14 != NULL) ? imu_quat_wxyz_q14[2] : (int16_t)0;
+    int16_t qz = (imu_quat_wxyz_q14 != NULL) ? imu_quat_wxyz_q14[3] : (int16_t)0;
+
+    memset(sqe, 0, sizeof(*sqe));
+    sqe->w[0]  = (uint32_t)OPENNPU_JOB_PANO_VISION
+               | ((uint32_t)prio_class << 8)
+               | ((uint32_t)job_tag << 16);
+    sqe->w[1]  = (uint32_t)(mmu_ctx & 0x3u)
+               | ((uint32_t)num_vision_stages << 8)
+               | ((uint32_t)pano_cfg16 << 16);
+    sqe->w[2]  = c0_base_va;
+    sqe->w[3]  = c1_base_va;
+    sqe->w[4]  = (uint32_t)(src_nv12_ddr_pa & 0xFFFFFFFFULL);
+    sqe->w[5]  = (uint32_t)((src_nv12_ddr_pa >> 32) & 0xFFULL)
+               | ((dst_onchip_sram & 0x00FFFFFFu) << 8);
+    sqe->w[6]  = (uint32_t)dst_w | ((uint32_t)dst_h << 16);
+    sqe->w[7]  = (uint32_t)pages_per_stage | (((uint32_t)(num_views & 0xFu)) << 16);
+    sqe->w[8]  = (uint32_t)(dst_nv12_ddr_pa & 0xFFFFFFFFULL);
+    sqe->w[9]  = (uint32_t)((dst_nv12_ddr_pa >> 32) & 0xFFULL)
+               | ((uint32_t)src_w << 8);
+    sqe->w[10] = (uint32_t)src_h | (((uint32_t)(uint16_t)qw) << 16);
+    sqe->w[11] = ((uint32_t)(uint16_t)qx) | (((uint32_t)(uint16_t)qy) << 16);
+    sqe->w[12] = ((uint32_t)(uint16_t)qz) | (8192u << 16);
+}
+
+void opennpu_umq_set_pano_calib_ext(opennpu_umq_sqe_t *sqe,
+                                    uint64_t calib_or_mesh_ddr_pa,
+                                    uint16_t dst_nv12_pitch,
+                                    uint32_t src_nv12_pitch,
+                                    uint8_t route_override)
+{
+    if (sqe == NULL) return;
+    sqe->w[13] = (uint32_t)(calib_or_mesh_ddr_pa & 0xFFFFFFFFULL);
+    sqe->w[14] = (uint32_t)((calib_or_mesh_ddr_pa >> 32) & 0xFFULL)
+               | ((uint32_t)dst_nv12_pitch << 8)
+               | (((uint32_t)(route_override & 0x3u)) << 24);
+    sqe->w[15] = src_nv12_pitch & 0x000FFFFFu;
+}
+
 int opennpu_umq_sqe_from_graph_plan(const void *graph_plan_bytes,
                                     size_t graph_plan_len,
                                     uint16_t job_tag,

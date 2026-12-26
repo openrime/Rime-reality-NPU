@@ -76,18 +76,22 @@ def export(name, directory):
         delta = op("Mul", "gru_delta", z_gate, op("Sub", "gru_diff", q_cand, "x"))
         op("Add", "out", "x", delta)
 
-    elif name in ("dinov3_vits16", "dinov3_vitb16", "vggt_mobile"):
-        # ViT / VGGT-Mobile SwiGLU + Residual Attention Projection fragment
+    elif name in ("dinov3_vits16", "dinov3_vitb16", "vggt_mobile", "jepa360_vits16_erp", "vggt_pano_6view"):
+        # ViT / 360-JEPA / VGGT-Mobile SwiGLU + Residual Attention Projection fragment
         shape = [1, 16, 32]
         up = op("MatMul", "swiglu_up", "x", weight("up_w", 32, 64))
         gate = op("MatMul", "swiglu_gate", "x", weight("gate_w", 32, 64))
         silu = op("Mul", "silu", gate, op("Sigmoid", "sig", gate))
         swiglu = op("Mul", "swiglu", up, silu)
         proj = op("MatMul", "down_proj", swiglu, weight("down_w", 64, 32))
-        if name == "vggt_mobile":
+        if name in ("vggt_mobile", "vggt_pano_6view"):
             # DPT BF16 3D geometry refinement residual
             geo_head = op("MatMul", "dpt_bf16_head", proj, weight("geo_w", 32, 32))
             op("Add", "out", "x", geo_head)
+        elif name == "jepa360_vits16_erp":
+            # Spherical JEPA latent predictor head
+            pred_head = op("MatMul", "jepa_pred_head", proj, weight("pred_w", 32, 32))
+            op("Add", "out", "x", pred_head)
         else:
             op("Add", "out", "x", proj)
 

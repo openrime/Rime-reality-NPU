@@ -1,0 +1,28 @@
+{
+  "case_id": "pano_surround_6view",
+  "title": "Panoramic 3840x1920 NV12 ERP -> 6-View Horizon-Stabilized Pinhole, Coarse-Mesh Extensibility & VGGT 3D Evaluation",
+  "model_family": "Rime-reality-view / VGGT-Pano-6View",
+  "recipes": [
+    "vggt_pano_6view"
+  ],
+  "priority": "Core Architectural Panoramic Target",
+  "category": "Panoramic_Multi_View_3D_Reconstruction",
+  "input_resolution": [
+    6,
+    3,
+    384,
+    384
+  ],
+  "total_gmacs": 215.0,
+  "precision_mix": {
+    "int8": 0.7,
+    "w8a16": 0.2,
+    "bf16": 0.1
+  },
+  "pass_thresholds": {
+    "max_bf16_gmac_share": 0.1,
+    "max_doublesphere_coarse_mesh_px_err": 0.45,
+    "min_pointmap_bf16_cosine": 0.9999,
+    "min_n12_6view_groups_per_s": 3.5
+  }
+}

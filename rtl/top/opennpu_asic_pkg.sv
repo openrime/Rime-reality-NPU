@@ -69,10 +69,43 @@ package opennpu_asic_pkg;
     localparam logic [7:0] OP_DMA_UNFOLD3X3    = 8'd19; // NEW: 3x3 Spatial Unfold (RAFT Convex Upsample)
     localparam logic [7:0] OP_VPU_LOAD_IMEM    = 8'd20;
     localparam logic [7:0] OP_VPU_LAUNCH       = 8'd21;
+    localparam logic [7:0] OP_DMA_PANO_PROJECT = 8'd22; // NEW: Panoramic Projection + NV12/YUV<->RGB + DDR Display/Bringup
     localparam logic [7:0] OP_MICROLOOP_1D     = 8'd32;
     localparam logic [7:0] OP_MICROLOOP_2D     = 8'd33;
     localparam logic [7:0] OP_CMDQ_LOOP_CTRL   = 8'd34; // NEW: On-chip HW loop (RAFT 6-12 ConvGRU iters)
     localparam logic [7:0] OP_CMDQ_BARRIER     = 8'd35; // NEW: Dual-core barrier & PLE async DMA sync
+
+    // -------------------------------------------------------------------------
+    // 5b. Panoramic Projection Transformer (OP22) Target, Lens & Format Enums
+    // -------------------------------------------------------------------------
+    typedef enum logic [2:0] {
+        PANO_TGT_ERP            = 3'd0, // Canonical 2:1 Equirectangular
+        PANO_TGT_PINHOLE        = 3'd1, // Multi-view virtual perspective pinhole slice (1..8 views)
+        PANO_TGT_UNIFIED_SPHERE = 3'd2, // UnifiedSphereCamera (Wide / Ultra-Wide / Dewarp / Little Planet)
+        PANO_TGT_COARSE_MESH    = 3'd3  // 16x16 Coarse Control-Mesh slot for post-silicon / custom models
+    } pano_target_e;
+
+    typedef enum logic [2:0] {
+        PANO_LENS_ERP             = 3'd0, // Equirectangular source (periodic X-wrap + Y-clamp)
+        PANO_LENS_EQUIDISTANT     = 3'd1, // Kannala-Brandt equidistant fisheye + RadTan
+        PANO_LENS_EXT_SLOT        = 3'd2, // Reserved model extension slot (e.g. DoubleSphere via Mesh/Hook)
+        PANO_LENS_MEI             = 3'd3, // Mei unified omnidirectional fisheye + RadTan
+        PANO_LENS_PINHOLE_RADTAN  = 3'd4, // Standard perspective pinhole + Brown-Conrady RadTan
+        PANO_LENS_OMNI_RADTAN_PRO = 3'd6  // 13-param Mei + higher-order RadTan + Prism (Insta360 v6)
+    } pano_lens_e;
+
+    // Projector input is unified strictly on NV12 (YUV420) (`RGB8` images pre-convert via `rgb2yuv` before OP22)
+    typedef enum logic [2:0] {
+        PANO_FMT_NV12_BT601 = 3'd0, // YUV420 semi-planar (Y + interleaved UV, BT.601 CSC)
+        PANO_FMT_NV12_BT709 = 3'd1  // YUV420 semi-planar (Y + interleaved UV, HD/4K BT.709 CSC)
+    } pano_src_fmt_e;
+
+    // On-chip NN branch output format (after `YUV2RGB`); DDR writeback branch always writes dual-plane NV12!
+    typedef enum logic [2:0] {
+        PANO_ONCHIP_RGB8      = 3'd0, // Post-YUV2RGB 8-bit RGB8 -> L2/L1 (also dumpable via OP5 for CSC bring-up)
+        PANO_ONCHIP_NORM_INT8 = 3'd1, // Post-YUV2RGB + ImageNet-normalized INT8 tensor -> L2 / Core L1
+        PANO_ONCHIP_NORM_Q88  = 3'd2  // Post-YUV2RGB + ImageNet-normalized 16-bit Q8.8 / BF16 -> L2 / Core L1
+    } pano_onchip_fmt_e;
 
     // -------------------------------------------------------------------------
     // 6. Hardware SFU Opcodes (Single-Cycle Pipelined, Zero-Area Sigmoid/Tanh)

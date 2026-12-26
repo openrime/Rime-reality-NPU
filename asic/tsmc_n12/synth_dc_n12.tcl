@@ -43,7 +43,7 @@ link
 load_upf ../upf/opennpu_subsystem.upf
 
 # Preserve physical sub-cluster & power-domain hierarchy boundaries for floorplanning
-set_ungroup [get_designs "opennpu_asic_core_1024 opennpu_pe_core_1024 opennpu_pe_array opennpu_l2_shared opennpu_gridsample_2d opennpu_rv32imc_sched_uc"] false
+set_ungroup [get_designs "opennpu_asic_core_1024 opennpu_pe_core_1024 opennpu_pe_array opennpu_l2_shared opennpu_gridsample_2d opennpu_pano_proj_2d opennpu_rv32imc_sched_uc"] false
 
 # Fine-grained architectural + automatic clock gating
 set_clock_gating_style -minimum_bitwidth 4 -max_fanout 64 \

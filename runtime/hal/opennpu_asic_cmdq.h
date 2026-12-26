@@ -27,7 +27,8 @@ typedef enum {
     OPENNPU_CMDQ_OP_LOOP_BEGIN     = 0x22U,
     OPENNPU_CMDQ_OP_LOOP_END       = 0x23U,
     OPENNPU_CMDQ_OP_HW_BARRIER     = 0x24U,
-    OPENNPU_CMDQ_OP_SET_CORE1_PG   = 0x25U
+    OPENNPU_CMDQ_OP_SET_CORE1_PG   = 0x25U,
+    OPENNPU_CMDQ_OP_SET_PANO_EXT   = 0x26U
 } opennpu_cmdq_op_t;
 
 typedef enum {
@@ -66,6 +67,20 @@ int opennpu_cmdq_push_cores(opennpu_cmdq_ring_t *ring, uint8_t core_mask,
 int opennpu_cmdq_push_dma(opennpu_cmdq_ring_t *ring, uint8_t dma_opcode,
                           opennpu_xbar_route_t route, uint64_t ddr_pa,
                           uint32_t onchip_addr, uint32_t byte_len_or_queries);
+int opennpu_cmdq_push_pano_project(opennpu_cmdq_ring_t *ring,
+                                   opennpu_xbar_route_t route,
+                                   uint16_t pano_cfg16,
+                                   uint64_t src_nv12_pa,
+                                   uint32_t onchip_dst_addr,
+                                   uint16_t dst_w,
+                                   uint16_t dst_h);
+int opennpu_cmdq_push_pano_ext(opennpu_cmdq_ring_t *ring,
+                               bool enable_override,
+                               uint8_t num_views,
+                               uint16_t src_w,
+                               uint16_t src_h,
+                               uint64_t dst_nv12_ddr_pa,
+                               uint64_t calib_or_mesh_ddr_pa);
 int opennpu_cmdq_push_loop_begin(opennpu_cmdq_ring_t *ring, uint16_t iter_count);
 int opennpu_cmdq_push_loop_end(opennpu_cmdq_ring_t *ring);
 int opennpu_cmdq_push_barrier(opennpu_cmdq_ring_t *ring, uint8_t wait_mask, bool raise_irq);

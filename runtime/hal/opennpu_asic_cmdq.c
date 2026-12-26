@@ -53,6 +53,57 @@ int opennpu_cmdq_push_dma(opennpu_cmdq_ring_t *ring, uint8_t dma_opcode,
     return push_raw(ring, w0, w1, w2, w3);
 }
 
+int opennpu_cmdq_push_pano_project(opennpu_cmdq_ring_t *ring,
+                                   opennpu_xbar_route_t route,
+                                   uint16_t pano_cfg16,
+                                   uint64_t src_nv12_pa,
+                                   uint32_t onchip_dst_addr,
+                                   uint16_t dst_w,
+                                   uint16_t dst_h) {
+    uint8_t src_fmt = (uint8_t)((pano_cfg16 >> 6) & 0x7U);
+    uint8_t dst_fmt = (uint8_t)((pano_cfg16 >> 9) & 0x7U);
+    uint8_t lens_id = (uint8_t)((pano_cfg16 >> 3) & 0x7U);
+    uint8_t tgt_id  = (uint8_t)(pano_cfg16 & 0x7U);
+    if (!ring || dst_w == 0U || dst_h == 0U || (dst_w & 1U) != 0U || (dst_h & 1U) != 0U) return CMDQ_ERR_ARG;
+    if ((src_nv12_pa >> 40) != 0ULL || (onchip_dst_addr >> 24) != 0U) return CMDQ_ERR_ARG;
+    if (((src_nv12_pa | onchip_dst_addr) & 0xFU) != 0U) return CMDQ_ERR_ARG;
+    /* Projector input is strictly NV12 (YUV420); lens slot 2 requires Coarse-Mesh lowering */
+    if (src_fmt > 1U || dst_fmt > 2U || (lens_id == 2U && tgt_id != 3U)) return CMDQ_ERR_ARG;
+    uint32_t w0 = (uint32_t)OPENNPU_CMDQ_OP_DISPATCH_DMA
+                | (22U << 8)
+                | (((uint32_t)route & 0x3U) << 16)
+                | (((uint32_t)dst_w & 0x3FFFU) << 18);
+    uint32_t w1 = (uint32_t)(src_nv12_pa & 0xFFFFFFFFULL);
+    uint32_t w2 = (((uint32_t)dst_w >> 14) & 0x3U)
+                | (onchip_dst_addr & 0x00FFFFFCU)
+                | (((uint32_t)(pano_cfg16 & 0xFFU)) << 24);
+    uint32_t w3 = ((uint32_t)((src_nv12_pa >> 32) & 0xFFULL))
+                | (((uint32_t)((pano_cfg16 >> 8) & 0xFFU)) << 8)
+                | ((uint32_t)dst_h << 16);
+    return push_raw(ring, w0, w1, w2, w3);
+}
+
+int opennpu_cmdq_push_pano_ext(opennpu_cmdq_ring_t *ring,
+                               bool enable_override,
+                               uint8_t num_views,
+                               uint16_t src_w,
+                               uint16_t src_h,
+                               uint64_t dst_nv12_ddr_pa,
+                               uint64_t calib_or_mesh_ddr_pa) {
+    if (!ring || (dst_nv12_ddr_pa >> 40) != 0ULL || (calib_or_mesh_ddr_pa >> 40) != 0ULL) return CMDQ_ERR_ARG;
+    if ((calib_or_mesh_ddr_pa & 0xFU) != 0ULL) return CMDQ_ERR_ARG;
+    uint32_t w0 = (uint32_t)OPENNPU_CMDQ_OP_SET_PANO_EXT
+                | (enable_override ? (1U << 8) : 0U)
+                | (((uint32_t)(num_views & 0xFU)) << 12)
+                | ((uint32_t)src_w << 16);
+    uint32_t w1 = (uint32_t)(dst_nv12_ddr_pa & 0xFFFFFFFFULL);
+    uint32_t w2 = (uint32_t)(calib_or_mesh_ddr_pa & 0xFFFFFFFFULL);
+    uint32_t w3 = (uint32_t)src_h
+                | ((uint32_t)((dst_nv12_ddr_pa >> 32) & 0xFFULL) << 16)
+                | ((uint32_t)((calib_or_mesh_ddr_pa >> 32) & 0xFFULL) << 24);
+    return push_raw(ring, w0, w1, w2, w3);
+}
+
 int opennpu_cmdq_push_loop_begin(opennpu_cmdq_ring_t *ring, uint16_t iter_count) {
     if (!ring || iter_count == 0U) return CMDQ_ERR_ARG;
     if (ring->active_loop_depth != 0) return CMDQ_ERR_LOOP; /* Single-level HW loop in RTL */
