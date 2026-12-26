@@ -63,11 +63,11 @@
     },
     {
       "path": "runtime/firmware/opennpu_fw_abi.h",
-      "sha256": "1f720c8800bcc09cee429e68aa0c7c46a6061802a6db3eb2ac0311f3d0a3987d"
+      "sha256": "e9dc915c98d3e9e5f390c0451de55778bf1f3b2a1a0c2c125f8b01b5b145588a"
     },
     {
       "path": "runtime/firmware/opennpu_rv32_fw.c",
-      "sha256": "dc82863735bf5854f764e7b303e5638b89765e029cd2659038e430bd83649168"
+      "sha256": "fa81345d82a58a1eed76d75e41fa3096fe3d6c1ad94c99c104afd4d17f1f904d"
     },
     {
       "path": "runtime/hal/opennpu_allocator.c",
@@ -75,11 +75,11 @@
     },
     {
       "path": "runtime/hal/opennpu_asic_cmdq.c",
-      "sha256": "ba31ec7999f6773035a6b26cdb2523240b8b2c725f3733b5fd44e76c04cdc1c8"
+      "sha256": "ed368a1610b88b3c2602dbd202f76dd21f8bf48bb8a70bc00e9b4881a0baa57a"
     },
     {
       "path": "runtime/hal/opennpu_asic_cmdq.h",
-      "sha256": "c04d845c8ff38e7f0ff476422cf840b7812196aeb675fc6632215d0880371d80"
+      "sha256": "c79546206bcb069621b95611027a43ed92427cbf0a85176813799e7d472e8421"
     },
     {
       "path": "runtime/hal/opennpu_hal.c",
@@ -111,11 +111,11 @@
     },
     {
       "path": "runtime/hal/opennpu_umq.c",
-      "sha256": "bd0bdc0957154bced409d020406ab0d4fab5cbd975dce2c6be9f66d5e6de943a"
+      "sha256": "1e4fc9efaa75d22c250aa42daa1019828788ba34f12b1cb3a6cde1b35aeeb510"
     },
     {
       "path": "runtime/hal/opennpu_umq.h",
-      "sha256": "2da3a1d39bad142bbd56297cb08242008eb0692cc5b93b6f80753c18140f0646"
+      "sha256": "bea33b6c2601947c2b8fbfa43926ffa0b48e2b9adff0ef66df23f72cfe2a4dcc"
     },
     {
       "path": "runtime/Makefile",

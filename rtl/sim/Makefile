@@ -12,7 +12,7 @@ FIXTURES ?= ../../asic/signoff/fixtures
 
 PKG := ../top/opennpu_asic_pkg.sv ../top/opennpu_reset_icg.sv ../top/opennpu_clocks.v ../memory/opennpu_sram_wrappers.sv
 SUBSYS_ONLY_RTL := ../control/opennpu_doorbell_sqcq.sv ../control/opennpu_rv32imc_sched_uc.sv ../control/opennpu_cmd_queue.sv \
-                   ../dma/opennpu_gridsample_2d.sv ../dma/opennpu_axi4_unified_dma.sv \
+                   ../dma/opennpu_gridsample_2d.sv ../dma/opennpu_pano_proj_2d.sv ../dma/opennpu_axi4_unified_dma.sv \
                    ../memory/opennpu_l2_shared.sv ../memory/opennpu_mcast_xbar.sv \
                    ../pe/opennpu_pe_core_1024.sv ../vpu/opennpu_vpu_32lane.sv \
                    ../top/opennpu_asic_core_1024.sv ../top/opennpu_subsystem_top.sv ../top/rrnpu_subsystem_top.sv

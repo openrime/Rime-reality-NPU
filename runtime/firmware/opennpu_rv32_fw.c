@@ -48,6 +48,38 @@ static void fw_pack_cmdq_dma_async(uint32_t out[4], uint8_t dma_opcode,
     out[3] = (uint32_t)((ext_pa >> 32) & 0xFFULL) | ((uint32_t)len_or_queries << 16);
 }
 
+static void fw_pack_cmdq_pano_dma(uint32_t out[4], uint8_t route_mode,
+                                  uint16_t pano_cfg16, uint64_t src_nv12_pa,
+                                  uint32_t onchip_dst_addr, uint16_t dst_w, uint16_t dst_h)
+{
+    out[0] = 0x02u | (22u << 8)
+           | ((uint32_t)(route_mode & 0x3u) << 16)
+           | (((uint32_t)dst_w & 0x3FFFu) << 18);
+    out[1] = (uint32_t)(src_nv12_pa & 0xFFFFFFFFULL);
+    out[2] = (((uint32_t)dst_w >> 14) & 0x3u)
+           | (onchip_dst_addr & 0x00FFFFFCu)
+           | (((uint32_t)(pano_cfg16 & 0xFFu)) << 24);
+    out[3] = (uint32_t)((src_nv12_pa >> 32) & 0xFFULL)
+           | (((uint32_t)((pano_cfg16 >> 8) & 0xFFu)) << 8)
+           | ((uint32_t)dst_h << 16);
+}
+
+/* Deterministic IEEE 802.3 CRC-32 helper for firmware reference bring-up receipt (`cqe->w[6]`) */
+static uint32_t fw_pano_bringup_crc32(const opennpu_umq_sqe_t *sqe)
+{
+    uint32_t crc = 0xFFFFFFFFu;
+    for (unsigned wi = 4u; wi <= 12u; ++wi) {
+        uint32_t v = sqe->w[wi];
+        for (unsigned bi = 0u; bi < 4u; ++bi) {
+            crc ^= (v >> (bi * 8u)) & 0xFFu;
+            for (unsigned k = 0u; k < 8u; ++k) {
+                crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
+            }
+        }
+    }
+    return ~crc;
+}
+
 static void fw_pack_cmdq_loop_begin(uint32_t out[4], uint16_t iters)
 {
     out[0] = 0x22u | ((uint32_t)iters << 16);
@@ -90,8 +122,10 @@ void opennpu_rv32_fw_process_sqe(const opennpu_umq_sqe_t *sqe,
     uint8_t  job_type   = (uint8_t)(sqe->w[0] & 0xFFu);
     uint16_t job_tag    = (uint16_t)((sqe->w[0] >> 16) & 0xFFFFu);
     uint8_t  mmu_ctx    = (uint8_t)(sqe->w[1] & 0x3u);
-    uint8_t  num_stages = (uint8_t)((sqe->w[1] >> 8) & 0xFFu);
+    uint8_t  raw_stages = (uint8_t)((sqe->w[1] >> 8) & 0xFFu);
+    uint8_t  num_stages = raw_stages;
     uint16_t iters_toks = (uint16_t)((sqe->w[1] >> 16) & 0xFFFFu);
+    uint32_t pano_crc32 = 0u;
     uint32_t c0_va      = sqe->w[2];
     uint32_t c1_va      = sqe->w[3];
     uint64_t ext_pa     = ((uint64_t)(sqe->w[5] & 0xFFu) << 32) | (uint64_t)sqe->w[4];
@@ -185,6 +219,54 @@ void opennpu_rv32_fw_process_sqe(const opennpu_umq_sqe_t *sqe,
                 break;
             }
         }
+    } else if (job_type == OPENNPU_JOB_PANO_VISION) {
+        /* Panoramic Projection (`OP22`): NV12 -> Phase-Aligned RGB8 Resampling ->
+         * On-Chip L2/L1 NN Tensor + Optional Dual-Plane NV12 DDR Display/Bring-Up Writeback */
+        uint16_t pano_cfg16 = (uint16_t)((sqe->w[1] >> 16) & 0xFFFFu);
+        uint16_t dst_w      = (uint16_t)(stride_q & 0xFFFFu);
+        uint16_t dst_h      = (uint16_t)((stride_q >> 16) & 0xFFFFu);
+        uint8_t  src_fmt    = (uint8_t)((pano_cfg16 >> 6) & 0x7u);
+        uint8_t  dst_fmt    = (uint8_t)((pano_cfg16 >> 9) & 0x7u);
+        uint8_t  lens_id    = (uint8_t)((pano_cfg16 >> 3) & 0x7u);
+        uint8_t  tgt_id     = (uint8_t)(pano_cfg16 & 0x7u);
+        uint64_t calib_pa   = ((uint64_t)(sqe->w[14] & 0xFFu) << 32) | (uint64_t)sqe->w[13];
+        uint8_t  rt_ov      = (uint8_t)((sqe->w[14] >> 24) & 0x3u);
+        uint8_t  eff_route  = (rt_ov == 0u) ? 3u : (uint8_t)(rt_ov - 1u);
+
+        if (src_fmt > OPENNPU_PANO_SRC_NV12_BT709 ||
+            dst_fmt > OPENNPU_PANO_ONCHIP_NORM_Q88 ||
+            tgt_id > OPENNPU_PANO_TGT_COARSE_MESH ||
+            (lens_id == OPENNPU_PANO_LENS_EXT_SLOT && tgt_id != OPENNPU_PANO_TGT_COARSE_MESH) ||
+            (tgt_id == OPENNPU_PANO_TGT_COARSE_MESH && calib_pa == 0ULL)) {
+            status = OPENNPU_CQE_STATUS_ERR_BAD_PLAN;
+        } else {
+            if (raw_stages > 0u && c0_va != 0u) {
+                fw_pack_cmdq_core1_pg(desc, 0);
+                ops->push_cmdq_128b(hw, desc);
+            }
+            fw_pack_cmdq_pano_dma(desc, eff_route, pano_cfg16, ext_pa, l1_sram,
+                                  (dst_w == 0u) ? 16u : dst_w, (dst_h == 0u) ? 8u : dst_h);
+            ops->push_cmdq_128b(hw, desc);
+            pano_crc32 = fw_pano_bringup_crc32(sqe);
+
+            if (raw_stages == 0u || c0_va == 0u) {
+                /* Standalone DDR NV12 Post-Silicon Bring-Up or Display-Only Projection */
+                completed_units = 1u;
+            } else {
+                fw_pack_cmdq_barrier(desc, 0x4u, 0);
+                ops->push_cmdq_128b(hw, desc);
+                for (uint8_t s = 0u; s < raw_stages; ++s) {
+                    uint32_t step_off = (uint32_t)s * ((uint32_t)pages * 4096u);
+                    fw_pack_cmdq_dispatch_cores(desc, 0x3u, c0_va + step_off, c1_va + step_off, pages, job_tag);
+                    ops->push_cmdq_128b(hw, desc);
+                    if (s + 1u < raw_stages) {
+                        fw_pack_cmdq_barrier(desc, 0x3u, 0);
+                        ops->push_cmdq_128b(hw, desc);
+                    }
+                    completed_units++;
+                }
+            }
+        }
     } else {
         status = OPENNPU_CQE_STATUS_ERR_BAD_PLAN;
     }
@@ -202,7 +284,7 @@ void opennpu_rv32_fw_process_sqe(const opennpu_umq_sqe_t *sqe,
     cqe->w[3] = (uint32_t)((dt >> 32) & 0xFFFFFFFFULL);
     cqe->w[4] = ple_fetches;
     cqe->w[5] = cur_tok;
-    cqe->w[6] = 0u;
+    cqe->w[6] = pano_crc32;
     cqe->w[7] = 0u;
 }
 

@@ -9,6 +9,7 @@ read_file -type sourcelist {
     ../../rtl/top/opennpu_clocks.v
     ../../rtl/memory/opennpu_sram_wrappers.sv
     ../../rtl/dma/opennpu_gridsample_2d.sv
+    ../../rtl/dma/opennpu_pano_proj_2d.sv
     ../../rtl/dma/opennpu_axi4_unified_dma.sv
     ../../rtl/memory/opennpu_l2_shared.sv
     ../../rtl/memory/opennpu_mcast_xbar.sv

@@ -29,6 +29,7 @@ module opennpu_gridsample_2d #(
     output wire        cmd_ready,
     input  wire        cmd_is_unfold3x3,   // 0 = 2D Bilinear GridSample, 1 = 3x3 Spatial Unfold
     input  wire        cmd_padding_clamp,  // 0 = Zero-pad OOB (PyTorch zeros), 1 = Clamp border
+    input  wire        cmd_wrap_x         = 1'b0, // 1 = Periodic horizontal longitude wrap (ERP +-180 deg seam)
     input  wire        cmd_dtype_int8,     // 0 = INT16/BF16 (Q8.8 fixed/FP), 1 = Signed INT8 -> Q8.8
     input  wire [15:0] cmd_in_h,
     input  wire [15:0] cmd_in_w,
@@ -84,7 +85,7 @@ module opennpu_gridsample_2d #(
     assign cmd_ready = (state == GS_IDLE);
 
     // Latched command parameters
-    reg        cfg_unfold, cfg_clamp, cfg_i8;
+    reg        cfg_unfold, cfg_clamp, cfg_wrap_x, cfg_i8;
     reg [15:0] cfg_h, cfg_w, cfg_queries, q_idx;
     reg [23:0] cfg_feat_base, cfg_grid_base, cfg_dst_base;
     reg [19:0] cfg_row_pitch;
@@ -121,9 +122,15 @@ module opennpu_gridsample_2d #(
     wire cy_lt0 = (cur_cy < 17'sd0);
     wire cx_geW = (cur_cx >= $signed({1'b0, cfg_w}));
     wire cy_geH = (cur_cy >= $signed({1'b0, cfg_h}));
-    wire is_oob = cx_lt0 | cy_lt0 | cx_geW | cy_geH;
+    wire is_oob = (cfg_wrap_x ? 1'b0 : (cx_lt0 | cx_geW)) | cy_lt0 | cy_geH;
 
-    wire [15:0] eff_x = cx_lt0 ? 16'd0 : (cx_geW ? (cfg_w - 16'd1) : cur_cx[15:0]);
+    wire signed [16:0] wrapped_cx = cx_lt0 ? (cur_cx + $signed({1'b0, cfg_w}))
+                                  : (cx_geW ? (cur_cx - $signed({1'b0, cfg_w})) : cur_cx);
+    wire [15:0] clamped_x = cx_lt0 ? 16'd0 : (cx_geW ? (cfg_w - 16'd1) : cur_cx[15:0]);
+    wire [15:0] eff_x = cfg_wrap_x
+                      ? ((wrapped_cx < 17'sd0) ? 16'd0
+                         : ((wrapped_cx >= $signed({1'b0, cfg_w})) ? (cfg_w - 16'd1) : wrapped_cx[15:0]))
+                      : clamped_x;
     wire [15:0] eff_y = cy_lt0 ? 16'd0 : (cy_geH ? (cfg_h - 16'd1) : cur_cy[15:0]);
     wire [23:0] pixel_addr = cfg_feat_base + (24'(eff_y) * 24'(cfg_row_pitch)) + ({8'd0, eff_x} << 4);
 
@@ -194,6 +201,7 @@ module opennpu_gridsample_2d #(
             cache_hit_count <= 32'd0;
             cfg_unfold      <= 1'b0;
             cfg_clamp       <= 1'b0;
+            cfg_wrap_x      <= 1'b0;
             cfg_i8          <= 1'b0;
             cfg_h           <= 16'd0;
             cfg_w           <= 16'd0;
@@ -220,6 +228,7 @@ module opennpu_gridsample_2d #(
                         busy_q        <= 1'b1;
                         cfg_unfold    <= cmd_is_unfold3x3;
                         cfg_clamp     <= cmd_padding_clamp;
+                        cfg_wrap_x    <= cmd_wrap_x;
                         cfg_i8        <= cmd_dtype_int8;
                         cfg_h         <= cmd_in_h;
                         cfg_w         <= cmd_in_w;

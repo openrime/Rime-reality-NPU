@@ -181,37 +181,58 @@ module opennpu_subsystem_top #(
         .msi_irq_pulse        (msi_irq_pulse)
     );
 
-    wire         uc_cmdq_v, hw_cmdq_r, cmdq_busy, cmdq_irq, uc_wfi_sleep;
+    wire         uc_cmdq_v, hw_cmdq_r, cmdq_busy, cmdq_irq, cmdq_err_flag, uc_wfi_sleep;
     wire [127:0] uc_cmdq_desc;
     wire [1:0]   unused_uc_mmu_ctx;
+    wire [39:0]  pano_dst_ddr_pa, pano_calib_ddr_pa;
+    wire [15:0]  pano_src_h, pano_src_w, pano_sphere_dist_q14, dma_pano_cfg;
+    wire [19:0]  pano_src_pitch, pano_dst_pitch;
+    wire [3:0]   pano_num_views;
+    wire [63:0]  pano_imu_quat_q14;
+    wire [31:0]  pano_crc32_sig;
+    wire         cq_pano_ext_v;
+    wire [39:0]  cq_pano_dst_pa, cq_pano_calib_pa;
+    wire [15:0]  cq_pano_src_w, cq_pano_src_h;
+    wire [3:0]   cq_pano_views;
 
     opennpu_rv32imc_sched_uc u_rv32imc_sched_uc (
-        .clk                (sys_clk),
-        .rst_n              (sys_rst_n),
-        .dft_scan_en        (dft_scan_en),
-        .fw_boot_wr_en      (1'b0),
-        .fw_boot_addr       (12'd0),
-        .fw_boot_wdata      (32'd0),
-        .rv32_fw_mode_en    (1'b0),
-        .sqe_valid          (uc_sqe_v),
-        .sqe_ready          (uc_sqe_r),
-        .sqe_data           (uc_sqe_d),
-        .high_prio_pending  (uc_hi_pend),
-        .cqe_valid          (uc_cqe_v),
-        .cqe_ready          (uc_cqe_r),
-        .cqe_data           (uc_cqe_d),
-        .hw_cmdq_push_valid (uc_cmdq_v),
-        .hw_cmdq_push_ready (hw_cmdq_r),
-        .hw_cmdq_push_desc  (uc_cmdq_desc),
-        .hw_cmdq_busy       (cmdq_busy),
-        .hw_cmdq_stage_irq  (cmdq_irq),
-        .sched_mmu_ctx_sel  (unused_uc_mmu_ctx),
-        .uc_wfi_sleeping    (uc_wfi_sleep),
-        .mbist_en           (mbist_en),
-        .mbist_we           (mbist_we),
-        .mbist_addr         (mbist_addr[11:0]),
-        .mbist_wdata        (mbist_wdata[31:0]),
-        .repair_fuse_cfg    (repair_fuse_cfg)
+        .clk                  (sys_clk),
+        .rst_n                (sys_rst_n),
+        .dft_scan_en          (dft_scan_en),
+        .fw_boot_wr_en        (1'b0),
+        .fw_boot_addr         (12'd0),
+        .fw_boot_wdata        (32'd0),
+        .rv32_fw_mode_en      (1'b0),
+        .sqe_valid            (uc_sqe_v),
+        .sqe_ready            (uc_sqe_r),
+        .sqe_data             (uc_sqe_d),
+        .high_prio_pending    (uc_hi_pend),
+        .cqe_valid            (uc_cqe_v),
+        .cqe_ready            (uc_cqe_r),
+        .cqe_data             (uc_cqe_d),
+        .hw_cmdq_push_valid   (uc_cmdq_v),
+        .hw_cmdq_push_ready   (hw_cmdq_r),
+        .hw_cmdq_push_desc    (uc_cmdq_desc),
+        .hw_cmdq_busy         (cmdq_busy),
+        .hw_cmdq_stage_irq    (cmdq_irq),
+        .hw_cmdq_err_flag     (cmdq_err_flag),
+        .sched_mmu_ctx_sel    (unused_uc_mmu_ctx),
+        .uc_wfi_sleeping      (uc_wfi_sleep),
+        .pano_dst_ddr_pa      (pano_dst_ddr_pa),
+        .pano_calib_ddr_pa    (pano_calib_ddr_pa),
+        .pano_src_h           (pano_src_h),
+        .pano_src_w           (pano_src_w),
+        .pano_src_pitch       (pano_src_pitch),
+        .pano_dst_pitch       (pano_dst_pitch),
+        .pano_sphere_dist_q14 (pano_sphere_dist_q14),
+        .pano_num_views       (pano_num_views),
+        .pano_imu_quat_q14    (pano_imu_quat_q14),
+        .pano_last_crc32      (pano_crc32_sig),
+        .mbist_en             (mbist_en),
+        .mbist_we             (mbist_we),
+        .mbist_addr           (mbist_addr[11:0]),
+        .mbist_wdata          (mbist_wdata[31:0]),
+        .repair_fuse_cfg      (repair_fuse_cfg)
     );
 
     wire         mux_cmdq_v    = uc_cmdq_v ? 1'b1        : cmdq_push_valid;
@@ -226,7 +247,7 @@ module opennpu_subsystem_top #(
     wire [31:0] c1_tq_addr;
     wire [15:0] c1_tq_pages, c1_tq_tag;
 
-    wire        dma_cmd_v, dma_cmd_r, dma_done_v, dma_done_r, ple_busy;
+    wire        dma_cmd_v, dma_cmd_r, dma_done_v, dma_done_err, dma_done_r, ple_busy;
     wire [7:0]  dma_cmd_op;
     wire [1:0]  dma_cmd_route;
     wire [39:0] dma_cmd_ddr;
@@ -243,6 +264,7 @@ module opennpu_subsystem_top #(
         .cmdq_enable          (cmdq_enable),
         .cmdq_busy            (cmdq_busy),
         .cmdq_irq_done        (cmdq_irq),
+        .cmdq_err_status      (cmdq_err_flag),
         .cmdq_completed_cnt   (unused_cmdq_cnt),
         .c0_task_valid        (c0_tq_v),
         .c0_task_ready        (c0_tq_r),
@@ -265,7 +287,15 @@ module opennpu_subsystem_top #(
         .dma_kick_ddr_addr    (dma_cmd_ddr),
         .dma_kick_onchip_addr (dma_cmd_onchip),
         .dma_kick_len_or_cfg  (dma_cmd_len),
+        .dma_kick_pano_cfg    (dma_pano_cfg),
+        .cmdq_pano_ext_valid  (cq_pano_ext_v),
+        .cmdq_pano_dst_pa     (cq_pano_dst_pa),
+        .cmdq_pano_calib_pa   (cq_pano_calib_pa),
+        .cmdq_pano_src_w      (cq_pano_src_w),
+        .cmdq_pano_src_h      (cq_pano_src_h),
+        .cmdq_pano_views      (cq_pano_views),
         .dma_done_valid       (dma_done_v),
+        .dma_done_err         (dma_done_err),
         .dma_done_ready       (dma_done_r),
         .ple_prefetch_busy    (ple_busy),
         .pg_sleep_req         (pg_sleep_req),
@@ -318,12 +348,24 @@ module opennpu_subsystem_top #(
         .dma_cmd_img_h       (16'd48),  // Default RAFT 1/8 scale 384/8 = 48 (programmable via descriptor)
         .dma_cmd_img_w       (16'd64),  // Default RAFT 1/8 scale 512/8 = 64
         .dma_cmd_num_queries ((dma_cmd_len[15:0] != 16'd0) ? dma_cmd_len[15:0] : dma_cmd_len[31:16]),
-        .dma_cmd_row_pitch   (20'd1024),
-        .dma_cmd_grid_addr   (dma_cmd_onchip),
-        .dma_cmd_clamp_mode  (1'b0),
-        .dma_done_valid      (dma_done_v),
-        .dma_done_ready      (dma_done_r),
-        .ple_prefetch_busy   (ple_busy),
+        .dma_cmd_row_pitch    (20'd1024),
+        .dma_cmd_grid_addr    (dma_cmd_onchip),
+        .dma_cmd_clamp_mode   (1'b0),
+        .dma_cmd_pano_cfg       (dma_pano_cfg),
+        .dma_cmd_pano_views     (cq_pano_ext_v ? cq_pano_views   : pano_num_views),
+        .dma_cmd_pano_src_h     (cq_pano_ext_v ? cq_pano_src_h   : pano_src_h),
+        .dma_cmd_pano_src_w     (cq_pano_ext_v ? cq_pano_src_w   : pano_src_w),
+        .dma_cmd_pano_src_pitch (cq_pano_ext_v ? 20'd0           : pano_src_pitch),
+        .dma_cmd_pano_dst_pitch (cq_pano_ext_v ? 20'd0           : pano_dst_pitch),
+        .dma_cmd_dst_ddr_pa     (cq_pano_ext_v ? cq_pano_dst_pa  : pano_dst_ddr_pa),
+        .dma_cmd_pano_calib_pa  (cq_pano_ext_v ? cq_pano_calib_pa: pano_calib_ddr_pa),
+        .dma_cmd_pano_dist_q14  (pano_sphere_dist_q14),
+        .dma_cmd_imu_quat_q14   (pano_imu_quat_q14),
+        .dma_done_valid         (dma_done_v),
+        .dma_done_ready         (dma_done_r),
+        .dma_done_err           (dma_done_err),
+        .ple_prefetch_busy      (ple_busy),
+        .pano_crc32_sig         (pano_crc32_sig),
         .m_axi_araddr        (m_axi_araddr),
         .m_axi_arlen         (m_axi_arlen),
         .m_axi_arsize        (m_axi_arsize),
@@ -362,7 +404,12 @@ module opennpu_subsystem_top #(
         .l2_dma_addr         (l2_dma_a),
         .l2_dma_wdata        (l2_dma_wd),
         .l2_dma_rsp_valid    (l2_dma_rsp_v),
-        .l2_dma_rsp_rdata    (l2_dma_rd)
+        .l2_dma_rsp_rdata    (l2_dma_rd),
+        .mbist_en            (mbist_en),
+        .mbist_we            (mbist_we),
+        .mbist_addr          (mbist_addr[8:0]),
+        .mbist_wdata         (mbist_wdata),
+        .repair_fuse_cfg     (repair_fuse_cfg)
     );
 
     opennpu_mcast_xbar #(.DATA_W(256), .ADDR_W(22)) u_mcast_xbar (

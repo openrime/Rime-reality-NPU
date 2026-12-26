@@ -24,7 +24,7 @@ flowchart TB
         subgraph SPINE["Central Shared Memory & Perception DMA Spine"]
             L2["4 MB Shared L2 SRAM (16x 8192x256b Single-Port HD Macros)<br/>Hardware TP=2 Atomic All-Reduce · RAFT Tiled 4D Correlation · VGGT Multi-View KV"]
             XBAR["1-to-2 Hardware Multicast Crossbar (opennpu_mcast_xbar)<br/>Single L2/DDR Read -> Dual-Core Synchronous Broadcast + UPF Clamp"]
-            DMA["Unified 128/256-bit AXI4 Master DMA + 40-bit Seg-MMU<br/>+ 4-Way Line-Cached 2D GridSample (OP18) & 3x3 Unfold (OP19) + Async PLE Gather (OP17)"]
+            DMA["Unified 128/256-bit AXI4 Master DMA + 40-bit Seg-MMU<br/>+ 4-Way Line-Cached 2D GridSample (OP18) & 3x3 Unfold (OP19, Wrap-X)<br/>+ Panoramic Projection Engine (OP22: NV12 -> Phase-Aligned RGB8 -> L2 + NV12 DDR) + PLE Gather (OP17)"]
         end
 
         subgraph C1["NPU Core 1 (PD_CORE1 Header-Switched Power-Gated Domain)"]
@@ -85,9 +85,13 @@ All structural dimensions are parameterized in RTL (`NUM_CORES`, `CLUSTERS_PER_C
 - **Zero-TDP Standard-Cell ROMs**: Replaces all FPGA `initial` Block-RAM tables with pure combinational/registered standard-cell `case` ROMs (`opennpu_vpu_sfu8_bram.sv`, `opennpu_simd_act8_rom_fn.svh`), achieving 0-ULP equivalence with zero foundry ROM/TDP macro dependencies.
 - **Zero-Area `sigmoid` & `tanh` Reuse**: Extends the single-cycle pipelined `exp2` + `rcp` PWL datapath (`SFU_OP_SIGMOID = 5`, `SFU_OP_TANH = 6`) to directly accelerate `RAFT` ConvGRU gates alongside Online Softmax, LayerNorm/RMSNorm, SwiGLU/GeGLU, and 1D/2D/Proportional RoPE.
 
-### 3.3 2D GridSample + $3 \times 3$ Unfold DMA (`rtl/dma/opennpu_gridsample_2d.sv`)
-- Eliminates CPU fallback on `RAFT` dynamic optical-flow correlation lookups (`OP_DMA_GRIDSAMPLE = 18`) and learned Convex $8\times$ upsampling (`OP_DMA_UNFOLD3X3 = 19`).
-- **4-Way Associative 128-bit L1 Line Cache**: Exploits spatial locality across overlapping $2 \times 2$ bilinear corners and $9 \times 9$ correlation neighborhoods, cutting L1/L2 read traffic by $> 3.2\times$ inside only `~0.08 mm²` (TSMC N6) / `~0.15 mm²` (TSMC N12).
+### 3.3 2D GridSample (`OP18`), $3 \times 3$ Unfold (`OP19`) & Panoramic Projection Transformer (`OP22`) (`rtl/dma/`)
+- **2D GridSample & Circular $3 \times 3$ Unfold (`opennpu_gridsample_2d.sv`)**: Eliminates CPU fallback on `RAFT` dynamic optical-flow correlation lookups (`OP_DMA_GRIDSAMPLE = 18`), learned Convex $8\times$ upsampling (`OP_DMA_UNFOLD3X3 = 19`), and periodic horizontal longitude wrapping (`OP18_GS_FLAG_WRAP_X`) across $\pm 180^\circ$ panoramic `ERP` seams, backed by a **4-Way Associative 128-bit L1 Line Cache** (`> 3.2\times` read amplification inside `~0.08 mm²` @ N6 / `~0.15 mm²` @ N12).
+- **Panoramic Projection Transformer (`opennpu_pano_proj_2d.sv`, `OP_DMA_PANO_PROJECT = 22`)**:
+  - **Unified External `NV12 (YUV420)` Input**: Strictly consumes `NV12` (`BT.601` or `BT.709`, `1.5 B/px`) from 40-bit LPDDR into a **16 KB Zero-TDP Single-Port 2D Tile Cache** (`512 × 256b`). Upstream static `RGB8` panoramas are pre-converted to `NV12` (`rgb8_to_nv12`) prior to DMA submission.
+  - **Phase-Aligned `RGB8` Internal Grid Resampling**: Eliminates `NV12` non-linear resampling chroma phase shift / color fringing by compensating MPEG-2/H.264 `NV12` chroma siting offsets at all 4 integer bilinear corners via fixed-point `YUV2RGB` before executing `Q0.16` 4-tap `RGB8` bilinear interpolation and dual-eye equatorial `smoothstep` seam blending.
+  - **Hardened Parametric Suite + `16×16` Coarse Control-Mesh Extensibility**: Supports target cameras `{ERP, 1..8-View Horizon-Stabilized Pinhole, UnifiedSphere (Dewarp/Wide/UltraWide/LittlePlanet), 16×16 Coarse Control-Mesh}` with SO(3) IMU quaternion stabilization and source lenses `{ERP, Equidistant, Mei, Pinhole+RadTan, 13-Param OmniRadtanPro}` plus reserved extension slot `2` (`DoubleSphere` lowered via the 2048-byte `16×16` Coarse Control-Mesh or `ext_lens_*` co-processor hook).
+  - **Dual-Branch Output**: Simultaneously streams phase-aligned `RGB8` or fused ImageNet-normalized `INT8` / `Q8.8` into Shared L2 / Core L1 (`write_onchip`) while converting resampled `RGB8` via `RGB2YUV` with tile-local `2×2` chroma subsampling into **Dual-Plane `NV12`** in LPDDR (`write_ddr_nv12`) with an IEEE 802.3 CRC-32 signature (`CQE.w[6]`) for Display Engine / VENC feed and standalone post-silicon bring-up (`num_vision_stages = 0`).
 
 ### 3.4 Zero-TDP 6 MB Foundry SRAM, RV32IMC Autonomous Scheduler & User-Mode SQ/CQ Doorbell (`rtl/memory/`, `rtl/control/`)
 - **Zero True-Dual-Port Policy**: `2 × 1 MB` Private L1 uses `16 × 4096×128b` High-Speed Simple-2P (`1R1W`) macros per core; `4 MB` Central Shared L2 (`configurable 3 MB / 4 MB / 8 MB`) uses `16 × 8192×256b` High-Density Single-Port (`1RW`) macros with hardware atomic `INT32/FP32` `TP=2` All-Reduce.

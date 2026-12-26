@@ -29,6 +29,7 @@ class AsicHardwareProfile:
     has_core1_power_gating: bool
     est_area_mm2: float
     est_power_w_50pct: float
+    has_pano_projector: bool = True
 
     @property
     def total_macs(self) -> int:

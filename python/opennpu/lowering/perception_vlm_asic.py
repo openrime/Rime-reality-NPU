@@ -432,3 +432,23 @@ def build_gemma_vlm_decode_schedule(
         "prefill_tok_per_s": prefill_tps,
         "decode_tok_per_s": decode_tps,
     }
+
+
+def __getattr__(name: str) -> Any:
+    if name in (
+        "Jepa360PanoramicSchedulePlan",
+        "PanoSurround6ViewSchedulePlan",
+        "build_jepa360_panoramic_erp_schedule",
+        "build_pano_post_silicon_bringup_plan",
+        "build_pano_surround_6view_schedule",
+        "conv3x3_circular_wrap_x",
+        "lower_custom_lens_to_coarse_mesh_16x16",
+        "nv12_to_phase_aligned_rgb8_plane",
+        "register_custom_lens_model",
+        "rgb8_to_nv12",
+        "simulate_pano_projection_pipeline",
+    ):
+        from opennpu.lowering import panoramic_asic
+
+        return getattr(panoramic_asic, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

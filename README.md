@@ -29,8 +29,8 @@
    - **0-Cycle Three-Geometry Morphing**: Dynamically switches per instruction between `32×32` (dense Conv2D / ViT GEMM / VLM Prefill), `16×64` (narrow-channel depth & mobile backbones), and `1×64×16K` (zero-extra-multiplier `W4-g32` autoregressive Decode).
    - **In-Array Multi-Precision**: Executes `1.0×` **INT8 / W4A8** (`2048 MAC/cyc`), `0.5×` **W8A16** (`1024 MAC/cyc`, preserving high dynamic range for ViT outliers, continuous depth decoders, and iterative optical-flow GRU states), and `0.25×` **Native BF16** (`512 MAC/cyc` with FP32 accumulation for 3D geometric regression heads).
 
-2. **Dedicated Optical Flow & Spatial Perception Acceleration**
-   - **Hardware 2D GridSample (`OP18`) & $3 \times 3$ Unfold (`OP19`) Engine**: Embedded directly inside the unified `128/256-bit` AXI4 DMA (`rtl/dma/opennpu_gridsample_2d.sv`) with a **4-way associative 128-bit L1 line cache** (`> 3.2×` locality hit amplification in only `~0.08 mm²` @ N6 / `~0.15 mm²` @ N12), eliminating CPU fallback during **RAFT** $9 \times 9$ dynamic correlation lookups and Convex $8\times$ flow upsampling.
+2. **Dedicated Optical Flow, Panoramic Spherical Projection & Spatial Perception Acceleration**
+   - **Hardware 2D GridSample (`OP18`), $3 \times 3$ Unfold (`OP19`, incl. Periodic `Wrap-X`) & Panoramic Projection Transformer (`OP22`)**: Embedded inside the unified `128/256-bit` AXI4 DMA (`rtl/dma/opennpu_gridsample_2d.sv`, `rtl/dma/opennpu_pano_proj_2d.sv`). `OP22` strictly consumes **`NV12 (YUV420)`** (`BT.601`/`BT.709`) from LPDDR into a Zero-TDP 16 KB 2D Tile Cache, compensates `NV12` chroma siting phase offsets at all 4 bilinear corners via `YUV2RGB` to perform **phase-aligned `RGB8` internal grid resampling** (supporting `ERP`, `1..8`-view horizon-stabilized `Pinhole`, `UnifiedSphere`, `Equidistant`, `Mei`, `13-param OmniRadtanPro`, and `16×16` `CoarseMesh` extensibility for `DoubleSphere`), and simultaneously streams phase-aligned `RGB8` / normalized tensors into Shared L2 while writing **`RGB2YUV` Dual-Plane `NV12`** (+ IEEE CRC-32 signature) back to LPDDR for Display Engine / VENC feed and post-silicon bring-up.
    - **64-Lane SIMD VPU with Zero-TDP Standard-Cell SFU**: Scales to `32 lanes/core` (`64 lanes` chip-wide), replaces all FPGA Block-RAM `initial` LUTs with 0-ULP synthesizable standard-cell `case` ROMs, and reuses the pipelined `exp2/rcp` datapath for zero-area-overhead `sigmoid` and `tanh` (**RAFT** ConvGRU gates) alongside Online Softmax, RMSNorm/LayerNorm, and 1D/2D/Proportional RoPE.
    - **6 MB Zero-TDP Foundry SRAM & 1-to-2 Hardware Multicast**: Combines `2 × 1 MB` Simple-2P (`1R1W`) Private L1 scratchpads with a `4 MB` Single-Port (`1RW`) Shared L2 (`configurable 3 MB / 4 MB / 8 MB`) and hardware atomic `TP=2` All-Reduce, keeping **DINOv3** FlashAttention-2 in L1, **RAFT** tiled 4D Correlation Volumes in L2, and **VGGT-Mobile** multi-view KV states on-chip.
 
@@ -103,6 +103,7 @@
 | +-------------------------+   | Master DMA + 40-bit Seg-MMU |   +-------------------------+ |
 |                               | 4-Way Cached 2D GridSample  |                               |
 |                               | (OP18) & 3x3 Unfold (OP19)  |                               |
+|                               | + Pano Proj NV12/RGB (OP22) |                               |
 |                               | + PLE Gather (OP17)         |                               |
 |                               +--------------+--------------+                               |
 +==============================================|==============================================+
@@ -142,6 +143,8 @@
 | **High** | **DINOv3 ViT-S/16** (`224p / 512p`) | `dinov3_vits16` | 80% `INT8` + 20% `W8A16` + 1 MB L1 FlashAttention-2 + 2D RoPE | **140–180 / 25–34 FPS** | **200–255 / 36–49 FPS** |
 | **High** | **DINOv3 ViT-B/16** (`224p / 512p`) | `dinov3_vitb16` | 80% `INT8` + 20% `W8A16` + Dual-Core `TP=2` Atomic All-Reduce | **37–47 / 7–9 FPS** | **53–67 / 10–13 FPS** |
 | **Core Hard** | **VGGT-Mobile** (`384p`, `1 / 4-view`) | `vggt_mobile` | 70% `INT8` + 20% `W8A16` + $\le 10\%$ Native `BF16` 3D DPT Heads | **12–18 FPS** *(1-view)*<br>**3.0–4.2 grp/s** *(4-view)* | **17–26 FPS** *(1-view)*<br>**4.3–6.0 grp/s** *(4-view)* |
+| **High (Pano)** | **Rime-360-JEPA** (`2560×1280` NV12 $\rightarrow$ `512×256` ERP) | `jepa360_vits16_erp` | `OP22` NV12 $\rightarrow$ Phase-Aligned `RGB8` Dual-Eye ERP + `Wrap-X` ViT-S/16 + `NV12` Display Out | **115–145 FPS** | **165–205 FPS** |
+| **Core (Pano)** | **VGGT-Pano-6View** (`3840×1920` NV12 $\rightarrow$ `6×384²`) | `vggt_pano_6view` | `OP22` NV12 $\rightarrow$ 6-View Horizon-Stabilized Pinhole + 4 MB L2 KV + $\le 10\%$ `BF16` 3D | **4.2–5.4 grp/s** | **6.0–7.7 grp/s** |
 | **Low (New)** | **Gemma-4B** *(E2B PLE & 4B Dense VLM)* | `gemma4_e2b_w4`, `gemma_4b_w4` | `W4-g32` + Autonomous PLE Gather (`OP17`) + Shared KV + Core 1 PG | **E2B: 17–22 tok/s** *(Prefill 380–460)*<br>**4B: 11–14 tok/s** *(Prefill 240–300)* | **E2B: 17–22 tok/s** *(Prefill 540–660)*<br>**4B: 11–14 tok/s** *(Prefill 340–430)* |
 | **Low** | **Gemma-1.5B** | `gemma_1p5b_w4` | `W4-g32` Online Dequantization + Core 1 Power-Gated Decode | **25–31 tok/s** *(Prefill 550–680)* | **25–31 tok/s** *(Prefill 780–970)* |
 
@@ -168,8 +171,8 @@ Rime-reality-NPU/
 │   ├── runner/          # Multi-stage resident/chain runners & cryptographic receipt emitters
 │   └── llama_backend/   # W4-g32 ggml / VLM execution backend
 ├── python/              # Dual-track Python SDK & CLI (`rrnpu` primary brand + 100% `opennpu` toolchain compatibility)
-├── model_eval/          # Case-by-case 3-tier simulation & PPA evaluation lab across 10 target model cases
-├── examples/            # quickstart, offline_demo, custom_op, perception_raft_flow, and vlm_gemma4_ple
+├── model_eval/          # Case-by-case 3-tier simulation & PPA evaluation lab across 12 target model cases
+├── examples/            # quickstart, offline_demo, custom_op, perception_raft_flow, perception_pano_projection, vlm_gemma4_ple
 ├── benchmarks/          # TSMC N12 / N6 PPA & 9-family perception/VLM benchmark receipts and schemas
 ├── docs/                # Microarchitecture, compiler/ISA, model zoo, TSMC 12nm/6nm signoff, and simulation guides
 ├── tests/               # Full-stack compiler, formal symmem verifier, C11 runtime, and zero-GPL hygiene tests
@@ -193,13 +196,15 @@ python -m pip install -e ".[host]"
 ### 2. Explore Scalable ASIC Profiles & Compile Target Models
 
 ```bash
-# List scalable 12nm/6nm RR-NPU profiles (rrnpu_1x256 .. rrnpu_4x1024) and 23 registered model recipes
+# List scalable 12nm/6nm RR-NPU profiles (rrnpu_1x256 .. rrnpu_4x1024) and 25 registered model recipes
 # (`rrnpu` is the primary CLI; `opennpu` remains 100% supported as a compatible alias)
 rrnpu list-profiles
 rrnpu list-recipes
 
 # Inspect dry-run compilation & memory/precision schedules for priority models
 rrnpu compile --recipe raft_small --hw-profile rrnpu_n12_700m --dry-run
+rrnpu compile --recipe jepa360_vits16_erp --hw-profile rrnpu_n12_700m --dry-run
+rrnpu compile --recipe vggt_pano_6view --hw-profile rrnpu_n6_1ghz --dry-run
 rrnpu compile --recipe vggt_mobile --hw-profile rrnpu_n6_1ghz --dry-run
 rrnpu compile --recipe gemma4_e2b_w4 --hw-profile rrnpu_n12_700m --dry-run
 rrnpu compile --recipe gemma_4b_w4 --hw-profile rrnpu_n6_1ghz --dry-run
@@ -207,9 +212,10 @@ rrnpu compile --recipe gemma_4b_w4 --hw-profile rrnpu_n6_1ghz --dry-run
 # Verify offline bundles & export whole-graph autonomous schedule binaries (`graph_plan.bin` + 64B SQE)
 rrnpu verify examples/offline_demo --strict
 python3 examples/perception_raft_flow/run_raft_asic_plan.py
+python3 examples/perception_pano_projection/run_pano_asic_plan.py
 python3 examples/vlm_gemma4_ple/run_gemma4_asic_plan.py
 
-# Run all 10 Case-by-Case 3-Tier model simulation & PPA evaluations (`model_eval/cases/*`)
+# Run all 12 Case-by-Case 3-Tier model simulation & PPA evaluations (`model_eval/cases/*`)
 make eval
 ```
 

@@ -14,9 +14,9 @@ from model_eval.harness.report_builder import render_case_markdown_report
 
 
 class ModelEvalSuiteTests(unittest.TestCase):
-    def test_all_ten_target_model_cases_discoverable_and_pass_3_tiers(self) -> None:
+    def test_all_twelve_target_model_cases_discoverable_and_pass_3_tiers(self) -> None:
         cases = discover_cases()
-        self.assertEqual(len(cases), 10)
+        self.assertEqual(len(cases), 12)
         expected_ids = [
             "resnet50",
             "raft_optical_flow",
@@ -25,6 +25,8 @@ class ModelEvalSuiteTests(unittest.TestCase):
             "dinov3_vits16",
             "dinov3_vitb16",
             "vggt_mobile",
+            "jepa360_panoramic_erp",
+            "pano_surround_6view",
             "gemma4_vlm",
             "gemma_1p5b",
             "concurrent_preemption",
@@ -36,11 +38,11 @@ class ModelEvalSuiteTests(unittest.TestCase):
             summary["all_passed"],
             f"Failed model_eval cases: {[c for c in summary['cases'] if not c['passed']]}",
         )
-        self.assertEqual(summary["cases_evaluated"], 10)
+        self.assertEqual(summary["cases_evaluated"], 12)
 
-    def test_markdown_report_generation_for_raft_and_preemption(self) -> None:
+    def test_markdown_report_generation_for_raft_pano_and_preemption(self) -> None:
         cases_map = {c.name: c for c in discover_cases()}
-        for cid in ("raft_optical_flow", "vggt_mobile", "concurrent_preemption"):
+        for cid in ("raft_optical_flow", "vggt_mobile", "jepa360_panoramic_erp", "pano_surround_6view", "concurrent_preemption"):
             res = run_single_case(cases_map[cid], tier="all", write_reports=False)
             self.assertTrue(res["overall_passed"], f"{cid} failed evaluation gates")
             md = render_case_markdown_report(res)

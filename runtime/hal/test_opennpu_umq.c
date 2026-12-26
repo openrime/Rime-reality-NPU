@@ -86,6 +86,81 @@ int main(void)
     assert((cqe.w[0] & 0xFFFFu) == 0x505u);
     assert(cqe.w[1] == 16u);
 
+    /* 5. Panoramic Projection (`OPENNPU_JOB_PANO_VISION = 4`, `OP22`):
+     *    (a) Standalone Post-Silicon Bring-Up: NV12 -> Phase-Aligned RGB8 Resample -> Dual-Plane NV12 DDR Writeback
+     *    (b) End-to-End 6-View Surround Pinhole Slicing + 12-Stage Multi-View Vision Graph
+     *    (c) Fail-closed rejection of non-NV12 input or unlowered DoubleSphere extension slot */
+    const int16_t imu_q[4] = {16324, 1400, -320, 0};
+    uint16_t bringup_cfg = OPENNPU_PANO_PACK_CFG16(
+        OPENNPU_PANO_TGT_ERP,
+        OPENNPU_PANO_LENS_OMNI_RADTAN_PRO,
+        OPENNPU_PANO_SRC_NV12_BT709,
+        OPENNPU_PANO_ONCHIP_RGB8,
+        OPENNPU_PANO_CFG_DUAL_EYE | OPENNPU_PANO_CFG_WRITE_ONCHIP |
+        OPENNPU_PANO_CFG_WRITE_DDR_NV12 | OPENNPU_PANO_CFG_WRAP_X);
+    opennpu_umq_sqe_t pano_bringup_sqe;
+    opennpu_umq_build_pano_vision_sqe(&pano_bringup_sqe, 0x606u, OPENNPU_PRIO_VISION_RT, 1u,
+                                      bringup_cfg, 0u, 1u,
+                                      0x0000000110000000ULL, 2880u, 2880u,
+                                      0x00010000u, 0x0000000120000000ULL,
+                                      512u, 256u, imu_q, 0u, 0u, 1u);
+    assert(opennpu_umq_enqueue_sqe(&ring, &pano_bringup_sqe, 1) == 0);
+    assert(opennpu_umq_poll_cq(&ring, &cqe) == 1);
+    assert((cqe.w[0] & 0xFFFFu) == 0x606u);
+    assert(((cqe.w[0] >> 16) & 0xFFu) == OPENNPU_CQE_STATUS_OK);
+    assert(cqe.w[1] == 1u);
+    assert(cqe.w[6] != 0u); /* Deterministic post-silicon bring-up CRC32 signature! */
+
+    uint16_t surround_cfg = OPENNPU_PANO_PACK_CFG16(
+        OPENNPU_PANO_TGT_PINHOLE,
+        OPENNPU_PANO_LENS_MEI,
+        OPENNPU_PANO_SRC_NV12_BT601,
+        OPENNPU_PANO_ONCHIP_NORM_INT8,
+        OPENNPU_PANO_CFG_DUAL_EYE | OPENNPU_PANO_CFG_WRITE_ONCHIP | OPENNPU_PANO_CFG_WRITE_DDR_NV12);
+    opennpu_umq_sqe_t pano_6v_sqe;
+    opennpu_umq_build_pano_vision_sqe(&pano_6v_sqe, 0x607u, OPENNPU_PRIO_VISION_RT, 1u,
+                                      surround_cfg, 12u, 6u,
+                                      0x0000000110000000ULL, 2880u, 2880u,
+                                      0x00020000u, 0x0000000130000000ULL,
+                                      384u, 384u, imu_q, 0x00700000u, 0x00800000u, 2u);
+    assert(opennpu_umq_enqueue_sqe(&ring, &pano_6v_sqe, 1) == 0);
+    assert(opennpu_umq_poll_cq(&ring, &cqe) == 1);
+    assert((cqe.w[0] & 0xFFFFu) == 0x607u);
+    assert(((cqe.w[0] >> 16) & 0xFFu) == OPENNPU_CQE_STATUS_OK);
+    assert(cqe.w[1] == 12u);
+
+    uint16_t bad_non_nv12_cfg = OPENNPU_PANO_PACK_CFG16(
+        OPENNPU_PANO_TGT_ERP, OPENNPU_PANO_LENS_MEI, 3u, OPENNPU_PANO_ONCHIP_RGB8,
+        OPENNPU_PANO_CFG_WRITE_ONCHIP);
+    opennpu_umq_sqe_t bad_pano_sqe;
+    opennpu_umq_build_pano_vision_sqe(&bad_pano_sqe, 0x608u, OPENNPU_PRIO_VISION_RT, 0u,
+                                      bad_non_nv12_cfg, 0u, 1u,
+                                      0x0000000110000000ULL, 640u, 320u,
+                                      0x00010000u, 0ULL, 512u, 256u, NULL, 0u, 0u, 1u);
+    assert(opennpu_umq_enqueue_sqe(&ring, &bad_pano_sqe, 1) == 0);
+    assert(opennpu_umq_poll_cq(&ring, &cqe) == 1);
+    assert(((cqe.w[0] >> 16) & 0xFFu) == OPENNPU_CQE_STATUS_ERR_BAD_PLAN);
+
+    /* Coarse-Mesh DoubleSphere extension fails closed without calib/mesh PA and passes when attached */
+    uint16_t ds_mesh_cfg = OPENNPU_PANO_PACK_CFG16(
+        OPENNPU_PANO_TGT_COARSE_MESH, OPENNPU_PANO_LENS_EXT_SLOT,
+        OPENNPU_PANO_SRC_NV12_BT601, OPENNPU_PANO_ONCHIP_NORM_Q88,
+        OPENNPU_PANO_CFG_WRITE_ONCHIP | OPENNPU_PANO_CFG_WRITE_DDR_NV12);
+    opennpu_umq_sqe_t ds_sqe;
+    opennpu_umq_build_pano_vision_sqe(&ds_sqe, 0x609u, OPENNPU_PRIO_VISION_RT, 0u,
+                                      ds_mesh_cfg, 0u, 1u,
+                                      0x0000000110000000ULL, 640u, 480u,
+                                      0x00010000u, 0x0000000120000000ULL,
+                                      18u, 2u, NULL, 0u, 0u, 1u);
+    assert(opennpu_umq_enqueue_sqe(&ring, &ds_sqe, 1) == 0);
+    assert(opennpu_umq_poll_cq(&ring, &cqe) == 1);
+    assert(((cqe.w[0] >> 16) & 0xFFu) == OPENNPU_CQE_STATUS_ERR_BAD_PLAN);
+
+    opennpu_umq_set_pano_calib_ext(&ds_sqe, 0x0000000130000000ULL, 32u, 640u, 0u);
+    assert(opennpu_umq_enqueue_sqe(&ring, &ds_sqe, 1) == 0);
+    assert(opennpu_umq_poll_cq(&ring, &cqe) == 1);
+    assert(((cqe.w[0] >> 16) & 0xFFu) == OPENNPU_CQE_STATUS_OK);
+
     opennpu_umq_destroy(&ring);
     printf("test_opennpu_umq: PASS (0-syscall SQ/CQ Doorbell, RV32 FW, Preemption & ISP Trigger)\n");
     return 0;

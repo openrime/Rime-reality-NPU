@@ -24,9 +24,11 @@ typedef opennpu_graph_stage_desc_t rrnpu_graph_stage_desc_t;
 #define rrnpu_umq_init                opennpu_umq_init
 #define rrnpu_umq_destroy             opennpu_umq_destroy
 #define rrnpu_umq_sqe_from_graph_plan opennpu_umq_sqe_from_graph_plan
-#define rrnpu_umq_build_vision_sqe    opennpu_umq_build_vision_sqe
-#define rrnpu_umq_build_raft_sqe      opennpu_umq_build_raft_sqe
-#define rrnpu_umq_build_gemma_ple_sqe opennpu_umq_build_gemma_ple_sqe
+#define rrnpu_umq_build_vision_sqe      opennpu_umq_build_vision_sqe
+#define rrnpu_umq_build_raft_sqe        opennpu_umq_build_raft_sqe
+#define rrnpu_umq_build_gemma_ple_sqe   opennpu_umq_build_gemma_ple_sqe
+#define rrnpu_umq_build_pano_vision_sqe opennpu_umq_build_pano_vision_sqe
+#define rrnpu_umq_set_pano_calib_ext    opennpu_umq_set_pano_calib_ext
 #define rrnpu_umq_enqueue_sqe         opennpu_umq_enqueue_sqe
 #define rrnpu_umq_ring_doorbell       opennpu_umq_ring_doorbell
 #define rrnpu_umq_bind_isp_trigger    opennpu_umq_bind_isp_trigger

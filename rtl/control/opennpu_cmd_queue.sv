@@ -26,6 +26,7 @@ module opennpu_cmd_queue #(
     input  wire        cmdq_enable,
     output wire        cmdq_busy,
     output reg         cmdq_irq_done,
+    output reg         cmdq_err_status,
     output reg  [31:0] cmdq_completed_cnt,
     // Dual-Core Task Dispatch Interface (Core 0 & Core 1)
     output reg         c0_task_valid,
@@ -51,7 +52,15 @@ module opennpu_cmd_queue #(
     output reg  [39:0] dma_kick_ddr_addr,
     output reg  [23:0] dma_kick_onchip_addr,
     output reg  [31:0] dma_kick_len_or_cfg,
+    output reg  [15:0] dma_kick_pano_cfg,
+    output reg         cmdq_pano_ext_valid,
+    output reg  [39:0] cmdq_pano_dst_pa,
+    output reg  [39:0] cmdq_pano_calib_pa,
+    output reg  [15:0] cmdq_pano_src_w,
+    output reg  [15:0] cmdq_pano_src_h,
+    output reg  [3:0]  cmdq_pano_views,
     input  wire        dma_done_valid,
+    input  wire        dma_done_err,
     output wire        dma_done_ready,
     input  wire        ple_prefetch_busy,
     // Core 1 Power-Gating Handshake
@@ -131,6 +140,7 @@ module opennpu_cmd_queue #(
             state                <= CQ_IDLE;
             cur_desc             <= 128'd0;
             cmdq_irq_done        <= 1'b0;
+            cmdq_err_status      <= 1'b0;
             cmdq_completed_cnt   <= 32'd0;
             c0_task_valid        <= 1'b0;
             c0_task_table_addr   <= 32'd0;
@@ -146,16 +156,27 @@ module opennpu_cmd_queue #(
             dma_kick_ddr_addr    <= 40'd0;
             dma_kick_onchip_addr <= 24'd0;
             dma_kick_len_or_cfg  <= 32'd0;
+            dma_kick_pano_cfg    <= 16'd0;
+            cmdq_pano_ext_valid  <= 1'b0;
+            cmdq_pano_dst_pa     <= 40'd0;
+            cmdq_pano_calib_pa   <= 40'd0;
+            cmdq_pano_src_w      <= 16'd0;
+            cmdq_pano_src_h      <= 16'd0;
+            cmdq_pano_views      <= 4'd1;
             c0_inflight          <= 1'b0;
             c1_inflight          <= 1'b0;
             dma_inflight         <= 1'b0;
             pg_sleep_req         <= 1'b0;
         end else begin
+            if (cmdq_irq_done) cmdq_err_status <= 1'b0;
             cmdq_irq_done <= 1'b0;
 
             if (c0_done_valid)  c0_inflight  <= 1'b0;
             if (c1_done_valid)  c1_inflight  <= 1'b0;
-            if (dma_done_valid) dma_inflight <= 1'b0;
+            if (dma_done_valid) begin
+                dma_inflight <= 1'b0;
+                if (dma_done_err) cmdq_err_status <= 1'b1;
+            end
 
             if (c0_task_valid && c0_task_ready)   c0_task_valid  <= 1'b0;
             if (c1_task_valid && c1_task_ready)   c1_task_valid  <= 1'b0;
@@ -204,20 +225,39 @@ module opennpu_cmd_queue #(
                             end
                         end
 
-                        8'h02: begin // DISPATCH_DMA / GRIDSAMPLE / PLE_PREFETCH
+                        8'h02: begin // DISPATCH_DMA / GRIDSAMPLE / PLE_PREFETCH / PANO_PROJECT
                             if (!dma_inflight) begin
                                 dma_kick_valid       <= 1'b1;
                                 dma_kick_opcode      <= cur_desc[15:8];
                                 dma_kick_route       <= cur_desc[17:16];
                                 dma_kick_ddr_addr    <= {cur_desc[103:96], cur_desc[63:32]};
-                                dma_kick_onchip_addr <= cur_desc[87:64];
-                                dma_kick_len_or_cfg  <= {cur_desc[127:112], cur_desc[31:16]};
+                                dma_kick_onchip_addr <= (cur_desc[15:8] == 8'd22)
+                                                      ? {cur_desc[87:66], 2'b00}
+                                                      : cur_desc[87:64];
+                                dma_kick_len_or_cfg  <= {cur_desc[127:112],
+                                                         (cur_desc[15:8] == 8'd22)
+                                                         ? {cur_desc[65:64], cur_desc[31:18]}
+                                                         : cur_desc[31:16]};
+                                dma_kick_pano_cfg    <= {cur_desc[111:104], cur_desc[95:88]};
                                 dma_inflight         <= 1'b1;
                                 rd_ptr               <= rd_ptr + 1'b1;
                                 if (loop_rem == 16'd0 && !(host_push_valid && host_push_ready)) occ_cnt <= occ_cnt - 1'b1;
                                 cmdq_completed_cnt   <= cmdq_completed_cnt + 32'd1;
                                 state                <= CQ_IDLE;
                             end
+                        end
+
+                        8'h26: begin // SET_PANO_EXT (direct CmdQueue panoramic sideband config without RV32 SQE)
+                            cmdq_pano_ext_valid <= cur_desc[8];
+                            cmdq_pano_views     <= (cur_desc[15:12] == 4'd0) ? 4'd1 : cur_desc[15:12];
+                            cmdq_pano_src_w     <= cur_desc[31:16];
+                            cmdq_pano_dst_pa    <= {cur_desc[119:112], cur_desc[63:32]};
+                            cmdq_pano_calib_pa  <= {cur_desc[127:120], cur_desc[95:64]};
+                            cmdq_pano_src_h     <= cur_desc[111:96];
+                            rd_ptr              <= rd_ptr + 1'b1;
+                            if (loop_rem == 16'd0 && !(host_push_valid && host_push_ready)) occ_cnt <= occ_cnt - 1'b1;
+                            cmdq_completed_cnt  <= cmdq_completed_cnt + 32'd1;
+                            state               <= CQ_IDLE;
                         end
 
                         8'h22: begin // LOOP_BEGIN (e.g., RAFT 8 or 12 ConvGRU iterations)

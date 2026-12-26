@@ -101,6 +101,33 @@ void opennpu_umq_build_gemma_ple_sqe(opennpu_umq_sqe_t *sqe,
                                      uint32_t l1_ping_sram,
                                      uint32_t initial_token_id);
 
+/* Build a Panoramic Projection (`OP22`) + Optional Multi-Stage Vision or Standalone Bring-Up SQE */
+void opennpu_umq_build_pano_vision_sqe(opennpu_umq_sqe_t *sqe,
+                                       uint16_t job_tag,
+                                       uint8_t prio_class,
+                                       uint8_t mmu_ctx,
+                                       uint16_t pano_cfg16,
+                                       uint8_t num_vision_stages,
+                                       uint8_t num_views,
+                                       uint64_t src_nv12_ddr_pa,
+                                       uint16_t src_w,
+                                       uint16_t src_h,
+                                       uint32_t dst_onchip_sram,
+                                       uint64_t dst_nv12_ddr_pa,
+                                       uint16_t dst_w,
+                                       uint16_t dst_h,
+                                       const int16_t imu_quat_wxyz_q14[4],
+                                       uint32_t c0_base_va,
+                                       uint32_t c1_base_va,
+                                       uint16_t pages_per_stage);
+
+/* Attach optional 64B/128B lens calibration or 2048B 16x16 Coarse Control-Mesh DDR PA & row pitches */
+void opennpu_umq_set_pano_calib_ext(opennpu_umq_sqe_t *sqe,
+                                    uint64_t calib_or_mesh_ddr_pa,
+                                    uint16_t dst_nv12_pitch,
+                                    uint32_t src_nv12_pitch,
+                                    uint8_t route_override);
+
 /* Zero-syscall enqueue into shared-memory SQ; set `ring_doorbell_now=1` to poke MMIO tail */
 int opennpu_umq_enqueue_sqe(opennpu_umq_ring_t *ring,
                             const opennpu_umq_sqe_t *sqe,

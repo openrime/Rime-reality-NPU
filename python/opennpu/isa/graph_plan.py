@@ -19,6 +19,7 @@ GRAPH_PLAN_VERSION = 1
 JOB_STATIC_VISION = 1
 JOB_RAFT_FLOW = 2
 JOB_GEMMA_PLE_DECODE = 3
+JOB_PANO_VISION = 4
 
 PRIO_ISP_HARD_RT = 0
 PRIO_VISION_RT = 1
@@ -203,4 +204,58 @@ def encode_umq_sqe_from_graph_plan(
     w[6] = int(parsed["ple_layer_stride"]) & 0xFFFFFFFF
     w[7] = (int(parsed["pages_per_stage"]) & 0xFFFF) | ((int(parsed["ple_row_bytes"]) & 0xFFFF) << 16)
     w[8] = initial_token_id & 0xFFFFFFFF
+    return _SQE_STRUCT.pack(*w)
+
+
+def encode_pano_umq_sqe(
+    *,
+    job_tag: int = 1,
+    prio_class: int = PRIO_VISION_RT,
+    mmu_ctx: int = 0,
+    pano_cfg16: int,
+    num_vision_stages: int = 1,
+    num_views: int = 1,
+    src_nv12_ddr_pa: int,
+    src_w: int,
+    src_h: int,
+    dst_onchip_sram: int = 0,
+    dst_nv12_ddr_pa: int = 0,
+    dst_w: int,
+    dst_h: int,
+    imu_quat_wxyz_q14: tuple[int, int, int, int] = (16384, 0, 0, 0),
+    c0_base_va: int = 0x00001000,
+    c1_base_va: int = 0x00101000,
+    pages_per_stage: int = 1,
+    sphere_dist_q14: int = 8192,
+    calib_or_mesh_ddr_pa: int = 0,
+    dst_nv12_pitch: int = 0,
+    src_nv12_pitch: int = 0,
+    route_override: int = 0,
+) -> bytes:
+    """Pack a 64-byte Lock-Free User-Mode Panoramic Vision SQE (`OPENNPU_JOB_PANO_VISION = 4`).
+
+    Matches `opennpu_umq_build_pano_vision_sqe` + `opennpu_umq_set_pano_calib_ext` in
+    `runtime/hal/opennpu_umq.c` and `rtl/control/opennpu_rv32imc_sched_uc.sv` byte-for-byte.
+    """
+    qw, qx, qy, qz = (int(v) & 0xFFFF for v in imu_quat_wxyz_q14)
+    src_pa = src_nv12_ddr_pa & 0xFFFFFFFFFF
+    dst_pa = dst_nv12_ddr_pa & 0xFFFFFFFFFF
+    cal_pa = calib_or_mesh_ddr_pa & 0xFFFFFFFFFF
+    w = [0] * 16
+    w[0] = (JOB_PANO_VISION & 0xFF) | ((prio_class & 0xFF) << 8) | ((job_tag & 0xFFFF) << 16)
+    w[1] = (mmu_ctx & 0x3) | ((num_vision_stages & 0xFF) << 8) | ((pano_cfg16 & 0xFFFF) << 16)
+    w[2] = c0_base_va & 0xFFFFFFFF
+    w[3] = c1_base_va & 0xFFFFFFFF
+    w[4] = src_pa & 0xFFFFFFFF
+    w[5] = ((src_pa >> 32) & 0xFF) | ((dst_onchip_sram & 0x00FFFFFF) << 8)
+    w[6] = (dst_w & 0xFFFF) | ((dst_h & 0xFFFF) << 16)
+    w[7] = (pages_per_stage & 0xFFFF) | ((num_views & 0xF) << 16)
+    w[8] = dst_pa & 0xFFFFFFFF
+    w[9] = ((dst_pa >> 32) & 0xFF) | ((src_w & 0xFFFF) << 8)
+    w[10] = (src_h & 0xFFFF) | (qw << 16)
+    w[11] = qx | (qy << 16)
+    w[12] = qz | ((sphere_dist_q14 & 0xFFFF) << 16)
+    w[13] = cal_pa & 0xFFFFFFFF
+    w[14] = ((cal_pa >> 32) & 0xFF) | ((dst_nv12_pitch & 0xFFFF) << 8) | ((route_override & 0x3) << 24)
+    w[15] = src_nv12_pitch & 0x000FFFFF
     return _SQE_STRUCT.pack(*w)
