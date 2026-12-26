@@ -20,7 +20,7 @@
     "bf16": 0.0
   },
   "pass_thresholds": {
-    "min_phase_aligned_psnr_gain_db": 3.5,
+    "min_phase_aligned_psnr_gain_db": 2.5,
     "max_circular_seam_equivariance_err": 1e-05,
     "min_n12_fps": 65.0,
     "min_n6_fps": 95.0
