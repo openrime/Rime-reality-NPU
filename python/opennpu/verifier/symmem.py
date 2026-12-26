@@ -2132,6 +2132,15 @@ def verify_binary_program(
                 f'Output DDR[{unwritten_out[0]:#x}..{unwritten_out[1]:#x}) inside [{out_addr:#x}..{out_addr + out_bytes:#x}) was never written by OP5!',
             )
 
+    op_hist = dict(
+        op2_pe=total_op2, op2_m1_fold=total_op2_m1_fold, op2_m1_fold_active=total_op2_m1_fold_active,
+        op4_dma=total_op4, op4_win=total_op4_win,
+        op5_store=total_op5, op17_moe=total_op17, op18_pack=total_op18,
+        op20_imem=total_op20, op21_vpu=total_op21,
+    )
+    if allow_asic_ext or total_op22 > 0:
+        op_hist['op22_pano'] = total_op22
+
     return dict(
         passed=True,
         non_circular=True,
@@ -2139,12 +2148,7 @@ def verify_binary_program(
         imem_depth=imem_depth,
         pages=num_pages,
         total_records=total_records_decoded,
-        op_histogram=dict(
-            op2_pe=total_op2, op2_m1_fold=total_op2_m1_fold, op2_m1_fold_active=total_op2_m1_fold_active,
-            op4_dma=total_op4, op4_win=total_op4_win,
-            op5_store=total_op5, op17_moe=total_op17, op18_pack=total_op18,
-            op20_imem=total_op20, op21_vpu=total_op21, op22_pano=total_op22,
-        ),
+        op_histogram=op_hist,
         dma_rows_gt_8193_count=total_dma_rows_gt_8193,
         dma_pipelined_pairs_checked=total_dma_pipelined_pairs_checked,
         cross_engine_unordered_pairs_checked=total_cross_engine_pairs_checked,
