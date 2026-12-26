@@ -1200,7 +1200,8 @@ module opennpu_pano_proj_2d #(
                         end else begin
                             load_line_idx    <= load_line_idx + 7'd1;
                             ddr_rd_req_valid <= 1'b1;
-                            ddr_rd_req_addr  <= {cfg_calib_pa[PA_W-1:5], 5'd0} + PA_W'((load_line_idx + 7'd1) << 5);
+                            ddr_rd_req_addr  <= {cfg_calib_pa[PA_W-1:5], 5'd0}
+                                              + {{(PA_W-13){1'b0}}, ({1'b0, load_line_idx} + 8'd1), 5'd0};
                         end
                     end
                 end
@@ -1217,7 +1218,8 @@ module opennpu_pano_proj_2d #(
                         end else begin
                             load_line_idx    <= load_line_idx + 7'd1;
                             ddr_rd_req_valid <= 1'b1;
-                            ddr_rd_req_addr  <= {cfg_calib_pa[PA_W-1:5], 5'd0} + PA_W'((load_line_idx + 7'd1) << 5);
+                            ddr_rd_req_addr  <= {cfg_calib_pa[PA_W-1:5], 5'd0}
+                                              + {{(PA_W-13){1'b0}}, ({1'b0, load_line_idx} + 8'd1), 5'd0};
                         end
                     end
                 end
