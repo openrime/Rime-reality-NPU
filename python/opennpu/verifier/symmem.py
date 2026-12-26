@@ -2138,7 +2138,7 @@ def verify_binary_program(
         op5_store=total_op5, op17_moe=total_op17, op18_pack=total_op18,
         op20_imem=total_op20, op21_vpu=total_op21,
     )
-    if allow_asic_ext or total_op22 > 0:
+    if asic_ext or total_op22 > 0:
         op_hist['op22_pano'] = total_op22
 
     return dict(
