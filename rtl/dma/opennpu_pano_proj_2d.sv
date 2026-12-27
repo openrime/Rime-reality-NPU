@@ -57,6 +57,7 @@ module opennpu_pano_proj_2d #(
     input  wire [PA_W-1:0]       cmd_src_base_pa,
     input  wire [PA_W-1:0]       cmd_dst_ddr_pa,
     input  wire [PA_W-1:0]       cmd_calib_pa,       // Optional 64B/128B calib block or 2048B 16x16 Q16.8 mesh PA
+    input  wire [PA_W:0]         cmd_addr_limit_pa = {1'b1, {PA_W{1'b0}}},
     input  wire [23:0]           cmd_dst_onchip_addr,
     // Per-Frame IMU Attitude Quaternion in signed Q2.14 (default identity = {16384, 0, 0, 0})
     input  wire signed [15:0]    cmd_imu_qw_q14,
@@ -277,6 +278,26 @@ module opennpu_pano_proj_2d #(
         end
     endfunction
 
+    function automatic [31:0] isqrt_u64(input [63:0] val);
+        reg [63:0] rem, res, bit_m;
+        integer b;
+        begin
+            rem   = val;
+            res   = 64'd0;
+            bit_m = 64'h4000_0000_0000_0000;
+            for (b = 0; b < 32; b = b + 1) begin
+                if (rem >= (res + bit_m)) begin
+                    rem = rem - (res + bit_m);
+                    res = (res >> 1) + bit_m;
+                end else begin
+                    res = res >> 1;
+                end
+                bit_m = bit_m >> 2;
+            end
+            isqrt_u64 = res[31:0];
+        end
+    endfunction
+
     function automatic [31:0] crc32_step_triple(
         input [31:0] crc_in,
         input [7:0]  b0,
@@ -389,8 +410,14 @@ module opennpu_pano_proj_2d #(
     reg [15:0]     cfg_sh, cfg_sw, cfg_dh, cfg_dw;
     reg [19:0]     cfg_spitch, cfg_dpitch;
     reg [PA_W-1:0] cfg_src_pa, cfg_dst_ddr_pa, cfg_calib_pa;
+    reg [PA_W:0]   cfg_addr_limit_pa;
     reg [23:0]     cfg_dst_onchip;
     reg [6:0]      load_line_idx;
+    reg            calib_unaligned_primed;
+    reg [127:0]    calib_hi128_q;
+    wire [255:0]   eff_calib_line256 = cfg_calib_pa[4]
+                                     ? {assembled_rd_line256[127:0], calib_hi128_q}
+                                     : assembled_rd_line256;
 
     reg signed [15:0] r00, r01, r02, r10, r11, r12, r20, r21, r22;
     reg signed [15:0] cfg_dist_e_q14;
@@ -440,6 +467,8 @@ module opennpu_pano_proj_2d #(
     reg               sample_valid;
     reg [255:0]       luma_line_buf, chroma_line_buf, chroma_next_line_buf;
     reg               use_next_chroma_buf;
+    reg               chroma_vert_pass;
+    reg [7:0]         u_h_cur_q, v_h_cur_q;
 
     assign ext_ray_x_q14 = eye_pass ? -ray_wx_q14 : ray_wx_q14;
     assign ext_ray_y_q14 = ray_wy_q14;
@@ -491,19 +520,28 @@ module opennpu_pano_proj_2d #(
 
     // Next horizontal chroma sample index `eff_cx1` for MPEG-2/H.264 odd-luma-column phase alignment
     wire [15:0] eff_cx0 = eff_sx >> 1;
-    wire [15:0] eff_cx1 = ((eff_sx + 16'd1) <= eye_xmax)
-                        ? ((eff_sx + 16'd1) >> 1)
+    wire [15:0] eff_cx1 = (({1'b0, eff_sx} + 17'd1) <= {1'b0, eye_xmax})
+                        ? 16'(({1'b0, eff_sx} + 17'd1) >> 1)
                         : (eff_wrap_x ? 16'd0 : eff_cx0);
 
-    // Unified NV12 Source Addressing (supports separate per-eye buffer offset `cal_src_off[eye_pass]`)
+    // Unified NV12 Source Addressing (supports separate per-eye buffer offset `cal_src_off[eye_pass]`
+    // and 2D Horizontal + Vertical `[3, 1]/4` MPEG-2/H.264 chroma siting phase compensation)
+    wire [15:0]     chroma_h         = cfg_sh >> 1;
+    wire [15:0]     cy_cur           = eff_sy >> 1;
+    wire [15:0]     cy_adj           = !eff_sy[0]
+                                     ? ((cy_cur == 16'd0) ? 16'd0 : (cy_cur - 16'd1))
+                                     : ((({1'b0, cy_cur} + 17'd1) < {1'b0, chroma_h}) ? (cy_cur + 16'd1) : cy_cur);
+    wire            need_vert_chroma = (cy_adj != cy_cur);
+    wire [15:0]     active_cy        = chroma_vert_pass ? cy_adj : cy_cur;
+
     wire [PA_W-1:0] active_src_pa   = cfg_src_pa + PA_W'(cal_src_off[eye_pass]);
     wire [PA_W-1:0] luma_byte_pa    = active_src_pa + (PA_W'(eff_sy) * PA_W'(cfg_spitch)) + PA_W'(eff_sx);
     wire [PA_W-1:0] uv_plane_base   = active_src_pa + (PA_W'(cfg_sh) * PA_W'(cfg_spitch));
     wire [PA_W-1:0] chroma_byte_pa  = uv_plane_base
-                                    + (PA_W'(eff_sy >> 1) * PA_W'(cfg_spitch))
+                                    + (PA_W'(active_cy) * PA_W'(cfg_spitch))
                                     + PA_W'({eff_cx0[14:0], 1'b0});
     wire [PA_W-1:0] chroma_next_pa  = uv_plane_base
-                                    + (PA_W'(eff_sy >> 1) * PA_W'(cfg_spitch))
+                                    + (PA_W'(active_cy) * PA_W'(cfg_spitch))
                                     + PA_W'({eff_cx1[14:0], 1'b0});
     wire need_cross_line_chroma     = eff_sx[0] && (chroma_next_pa[PA_W-1:5] != chroma_byte_pa[PA_W-1:5]);
 
@@ -534,8 +572,8 @@ module opennpu_pano_proj_2d #(
                                     + (24'(cur_dst_y) * onchip_row_pitch)
                                     + onchip_px_byte_off;
 
-    wire [31:0] view_luma_bytes        = 32'({16'd0, cfg_dh}) * 32'({12'd0, cfg_dpitch});
-    wire [31:0] view_nv12_bytes        = view_luma_bytes + (view_luma_bytes >> 1);
+    wire [39:0] view_luma_bytes        = 40'({24'd0, cfg_dh}) * 40'({20'd0, cfg_dpitch});
+    wire [39:0] view_nv12_bytes        = view_luma_bytes + (view_luma_bytes >> 1);
     wire [PA_W-1:0] cur_view_ddr_base  = cfg_dst_ddr_pa + (PA_W'(view_idx) * PA_W'(view_nv12_bytes));
     wire [PA_W-1:0] dst_nv12_y_row_pa  = cur_view_ddr_base
                                        + (PA_W'(cur_dst_y) * PA_W'(cfg_dpitch))
@@ -570,26 +608,26 @@ module opennpu_pano_proj_2d #(
         input signed [15:0] m_r22
     );
         reg signed [63:0] nx_q14, ny_q14, mx_q14, my_q14, r2_q14, disc_q14, eta_q14;
+        reg signed [63:0] p_rx, p_ry, p_rz;
         reg signed [15:0] lx_q14, ly_q14, lz_q14, out_wx, out_wy, out_wz;
         reg signed [17:0] lon_q14, lat_q14, view_yaw_q14;
-        reg [31:0]        sc_lon, sc_lat, sc_vyaw;
+        reg [31:0]        sc_lon, sc_lat, sc_vyaw, sq_res, p_norm;
         reg signed [15:0] cos_lon, sin_lon, cos_lat, sin_lat, cvy, svy;
         reg signed [31:0] vx_rot, vz_rot;
         reg signed [63:0] rot_x, rot_y, rot_z, t_q8, alpha_tmp;
-        integer           isqrt_b;
-        reg [31:0]        sq_res, sq_bit, sq_rem;
         reg [8:0]         out_alpha_q8;
         begin
             nx_q14 = 64'sd0; ny_q14 = 64'sd0; mx_q14 = 64'sd0; my_q14 = 64'sd0;
             r2_q14 = 64'sd0; disc_q14 = 64'sd0; eta_q14 = 64'sd0;
+            p_rx = 64'sd0; p_ry = 64'sd0; p_rz = 64'sd16384;
             lx_q14 = 16'sd0; ly_q14 = 16'sd0; lz_q14 = 16'sd16384;
             lon_q14 = 18'sd0; lat_q14 = 18'sd0; view_yaw_q14 = 18'sd0;
             sc_lon = 32'd0; sc_lat = 32'd0; sc_vyaw = 32'd0;
+            sq_res = 32'd0; p_norm = 32'd16384;
             cos_lon = 16'sd0; sin_lon = 16'sd0; cos_lat = 16'sd0; sin_lat = 16'sd0;
             cvy = 16'sd0; svy = 16'sd0; vx_rot = 32'sd0; vz_rot = 32'sd0;
             rot_x = 64'sd0; rot_y = 64'sd0; rot_z = 64'sd0;
             t_q8 = 64'sd0; alpha_tmp = 64'sd0;
-            sq_res = 32'd0; sq_bit = 32'd0; sq_rem = 32'd0;
             out_alpha_q8 = 9'd256;
 
             // Exact pixel-center normalized coordinates in [-16384, +16384] (`y` positive UP)
@@ -615,33 +653,27 @@ module opennpu_pano_proj_2d #(
                 ly_q14  = sin_lat;
                 lz_q14  = 16'((32'(cos_lon) * 32'(cos_lat)) >>> 14);
             end else if (tgt_in == 3'd2) begin
-                // Exact UnifiedSphere inverse camera ray: eta = (xi + sqrt(1 + (1 - xi^2)*r^2)) / (1 + r^2)
+                // Exact 64-bit UnifiedSphere inverse camera ray: eta = (xi + sqrt(1 + (1 - xi^2)*r^2)) / (1 + r^2)
                 r2_q14   = (mx_q14 * mx_q14 + my_q14 * my_q14) >>> 14;
                 disc_q14 = 64'sd16384 + (((64'sd16384 - ((64'(dist_e_q14_in) * 64'(dist_e_q14_in)) >>> 14)) * r2_q14) >>> 14);
-                if (disc_q14 <= 64'sd0) begin
-                    sq_res = 32'd0;
-                end else begin
-                    sq_rem = 32'(disc_q14 << 14);
-                    sq_res = 32'd0;
-                    sq_bit = 32'h4000_0000;
-                    for (isqrt_b = 0; isqrt_b < 16; isqrt_b = isqrt_b + 1) begin
-                        if (sq_rem >= (sq_res + sq_bit)) begin
-                            sq_rem = sq_rem - (sq_res + sq_bit);
-                            sq_res = (sq_res >> 1) + sq_bit;
-                        end else begin
-                            sq_res = sq_res >> 1;
-                        end
-                        sq_bit = sq_bit >> 2;
-                    end
+                sq_res   = (disc_q14 <= 64'sd0) ? 32'd0 : isqrt_u64(64'(disc_q14) << 14);
+                eta_q14  = ((64'(dist_e_q14_in) + 64'($signed({1'b0, sq_res}))) <<< 14) / (64'sd16384 + r2_q14);
+                p_rx     = (eta_q14 * mx_q14) >>> 14;
+                p_ry     = (eta_q14 * my_q14) >>> 14;
+                p_rz     = eta_q14 - 64'(dist_e_q14_in);
+                p_norm   = isqrt_u64(64'(p_rx * p_rx + p_ry * p_ry + p_rz * p_rz));
+                if (p_norm > 32'd0) begin
+                    lx_q14 = 16'((p_rx <<< 14) / 64'($signed({1'b0, p_norm})));
+                    ly_q14 = 16'((p_ry <<< 14) / 64'($signed({1'b0, p_norm})));
+                    lz_q14 = 16'((p_rz <<< 14) / 64'($signed({1'b0, p_norm})));
                 end
-                eta_q14 = ((64'(dist_e_q14_in) + 64'($signed({1'b0, sq_res}))) <<< 14) / (64'sd16384 + r2_q14);
-                lx_q14  = 16'((eta_q14 * mx_q14) >>> 14);
-                ly_q14  = 16'((eta_q14 * my_q14) >>> 14);
-                lz_q14  = 16'(eta_q14 - 64'(dist_e_q14_in));
             end else begin
-                lx_q14 = 16'(mx_q14);
-                ly_q14 = 16'(my_q14);
-                lz_q14 = 16'sd16384;
+                // Unit-normalize 64-bit perspective vector `(mx_q14, my_q14, 16384)` before narrowing to Q2.14!
+                // Supports arbitrary non-square aspect ratios (e.g. 384x128) and wide FOVs (e.g. 150+ deg).
+                p_norm = isqrt_u64(64'd268435456 + 64'(mx_q14 * mx_q14) + 64'(my_q14 * my_q14));
+                lx_q14 = 16'((mx_q14 <<< 14) / 64'($signed({1'b0, p_norm})));
+                ly_q14 = 16'((my_q14 <<< 14) / 64'($signed({1'b0, p_norm})));
+                lz_q14 = 16'(64'sd268435456 / 64'($signed({1'b0, p_norm})));
             end
 
             if (views_in > 4'd1) begin
@@ -866,8 +898,14 @@ module opennpu_pano_proj_2d #(
                                ? chroma_next_line_buf[({3'd0, chroma_next_off} + 8'd1) * 8 +: 8]
                                : chroma_line_buf[({3'd0, chroma_next_off} + 8'd1) * 8 +: 8];
 
-    wire [7:0] u_phase_aligned = eff_sx[0] ? 8'(({1'b0, u_corn0} + {1'b0, u_corn1} + 9'd1) >> 1) : u_corn0;
-    wire [7:0] v_phase_aligned = eff_sx[0] ? 8'(({1'b0, v_corn0} + {1'b0, v_corn1} + 9'd1) >> 1) : v_corn0;
+    wire [7:0] u_horiz_cur     = eff_sx[0] ? 8'(({1'b0, u_corn0} + {1'b0, u_corn1} + 9'd1) >> 1) : u_corn0;
+    wire [7:0] v_horiz_cur     = eff_sx[0] ? 8'(({1'b0, v_corn0} + {1'b0, v_corn1} + 9'd1) >> 1) : v_corn0;
+    wire [7:0] u_phase_aligned = need_vert_chroma
+                               ? 8'((({2'd0, u_h_cur_q} * 10'd3) + {2'd0, u_horiz_cur} + 10'd2) >> 2)
+                               : u_horiz_cur;
+    wire [7:0] v_phase_aligned = need_vert_chroma
+                               ? 8'((({2'd0, v_h_cur_q} * 10'd3) + {2'd0, v_horiz_cur} + 10'd2) >> 2)
+                               : v_horiz_cur;
     wire [23:0] cur_corner_rgb = yuv_to_rgb888(y_corn, u_phase_aligned, v_phase_aligned, cfg_sfmt[0]);
 
     wire [8:0]  one_m_wx = 9'd256 - {1'b0, wx_q8};
@@ -992,8 +1030,11 @@ module opennpu_pano_proj_2d #(
             cfg_sh <= 16'd0; cfg_sw <= 16'd0; cfg_dh <= 16'd0; cfg_dw <= 16'd0;
             cfg_spitch <= 20'd0; cfg_dpitch <= 20'd0;
             cfg_src_pa <= {PA_W{1'b0}}; cfg_dst_ddr_pa <= {PA_W{1'b0}}; cfg_calib_pa <= {PA_W{1'b0}};
+            cfg_addr_limit_pa <= {1'b1, {PA_W{1'b0}}};
             cfg_dst_onchip <= 24'd0;
             load_line_idx <= 7'd0;
+            calib_unaligned_primed <= 1'b0;
+            calib_hi128_q <= 128'd0;
             r00 <= 16'sd16384; r01 <= 16'sd0; r02 <= 16'sd0;
             r10 <= 16'sd0; r11 <= 16'sd16384; r12 <= 16'sd0;
             r20 <= 16'sd0; r21 <= 16'sd0; r22 <= 16'sd16384;
@@ -1024,6 +1065,9 @@ module opennpu_pano_proj_2d #(
             corner_idx <= 2'd0; sample_valid <= 1'b0;
             luma_line_buf <= 256'd0; chroma_line_buf <= 256'd0; chroma_next_line_buf <= 256'd0;
             use_next_chroma_buf <= 1'b0;
+            chroma_vert_pass <= 1'b0;
+            u_h_cur_q <= 8'd128;
+            v_h_cur_q <= 8'd128;
             onchip_beat_buf <= 256'd0; onchip_px_cnt <= 3'd0; onchip_beat_x0 <= 16'd0;
             tile_y_row16 <= 128'd0; tile_y_valid16 <= 16'd0;
             even_col_u_q <= 8'd128; even_col_v_q <= 8'd128;
@@ -1083,8 +1127,9 @@ module opennpu_pano_proj_2d #(
                         cfg_src_pa       <= cmd_src_base_pa;
                         cfg_dst_ddr_pa   <= cmd_dst_ddr_pa;
                         cfg_calib_pa     <= cmd_calib_pa;
+                        cfg_addr_limit_pa<= cmd_addr_limit_pa;
                         cfg_dst_onchip   <= cmd_dst_onchip_addr;
-                        cfg_dist_e_q14   <= (cmd_sphere_dist_q14 == 16'sd0) ? 16'sd8192 : cmd_sphere_dist_q14;
+                        cfg_dist_e_q14   <= cmd_sphere_dist_q14;
                         cal_tan_fov_q14  <= 32'sd16384;
 
                         // Exact zero-distortion per-eye defaults (overridden by PP_LOAD_CALIB if cmd_calib_pa != 0)
@@ -1120,10 +1165,13 @@ module opennpu_pano_proj_2d #(
                         tile_uv_valid16  <= 16'd0;
                         pend_ddr_y_row   <= 1'b0;
                         pend_ddr_uv_row  <= 1'b0;
-                        wr_has_spill_q   <= 1'b0;
-                        rd_sub_q         <= 1'b0;
-                        load_line_idx    <= 7'd0;
-                        out_crc32_sig    <= 32'hFFFF_FFFF;
+                        wr_has_spill_q         <= 1'b0;
+                        rd_sub_q               <= 1'b0;
+                        load_line_idx          <= 7'd0;
+                        calib_unaligned_primed <= 1'b0;
+                        calib_hi128_q          <= 128'd0;
+                        chroma_vert_pass       <= 1'b0;
+                        out_crc32_sig          <= 32'hFFFF_FFFF;
                         tag_valid_bmp    <= 64'd0;
                         ext_model_fault  <= invalid_cmd_cfg;
 
@@ -1167,59 +1215,98 @@ module opennpu_pano_proj_2d #(
                     end
                 end
 
-                // Load 64B (1-eye) or 128B (dual-eye) 13-param calibration block from `cfg_calib_pa`
+                // Load 64B (1-eye) or 128B (dual-eye) 13-param calibration block from 16B/32B-aligned `cfg_calib_pa`
                 PP_LOAD_CALIB: begin
                     if (rd_line256_done) begin : unpack_calib_line
-                        reg e_sel;
-                        e_sel = load_line_idx[1];
-                        if (!load_line_idx[0]) begin
-                            cal_fx_q8[e_sel]  <= $signed(assembled_rd_line256[31:0]);
-                            cal_fy_q8[e_sel]  <= $signed(assembled_rd_line256[63:32]);
-                            cal_cx_q8[e_sel]  <= $signed(assembled_rd_line256[95:64]);
-                            cal_cy_q8[e_sel]  <= $signed(assembled_rd_line256[127:96]);
-                            cal_xi_q14[e_sel] <= $signed(assembled_rd_line256[159:128]);
-                            cal_k1_q14[e_sel] <= $signed(assembled_rd_line256[191:160]);
-                            cal_k2_q14[e_sel] <= $signed(assembled_rd_line256[223:192]);
-                            cal_k3_q14[e_sel] <= $signed(assembled_rd_line256[255:224]);
+                        reg        e_sel, cal_off_fault;
+                        reg [63:0] src_rows64, src_span64, eye_base64, eye_end64, dst_span64, dst_end64;
+                        cal_off_fault = 1'b0;
+                        src_rows64    = 64'd0;
+                        src_span64    = 64'd0;
+                        eye_base64    = 64'd0;
+                        eye_end64     = 64'd0;
+                        dst_span64    = 64'd0;
+                        dst_end64     = 64'd0;
+                        calib_hi128_q <= assembled_rd_line256[255:128];
+                        if (cfg_calib_pa[4] && !calib_unaligned_primed) begin
+                            calib_unaligned_primed <= 1'b1;
+                            ddr_rd_req_valid       <= 1'b1;
+                            ddr_rd_req_addr        <= {cfg_calib_pa[PA_W-1:5], 5'd0} + PA_W'(32);
                         end else begin
-                            cal_k4_q14[e_sel]  <= $signed(assembled_rd_line256[31:0]);
-                            cal_p1_q14[e_sel]  <= $signed(assembled_rd_line256[63:32]);
-                            cal_p2_q14[e_sel]  <= $signed(assembled_rd_line256[95:64]);
-                            cal_s1_q14[e_sel]  <= $signed(assembled_rd_line256[127:96]);
-                            cal_s2_q14[e_sel]  <= $signed(assembled_rd_line256[159:128]);
-                            cal_src_off[e_sel] <= assembled_rd_line256[191:160];
-                            if (!e_sel && (assembled_rd_line256[223:192] != 32'd0)) begin
-                                cal_tan_fov_q14 <= $signed(assembled_rd_line256[223:192]);
+                            e_sel = load_line_idx[1];
+                            if (!load_line_idx[0]) begin
+                                cal_fx_q8[e_sel]  <= $signed(eff_calib_line256[31:0]);
+                                cal_fy_q8[e_sel]  <= $signed(eff_calib_line256[63:32]);
+                                cal_cx_q8[e_sel]  <= $signed(eff_calib_line256[95:64]);
+                                cal_cy_q8[e_sel]  <= $signed(eff_calib_line256[127:96]);
+                                cal_xi_q14[e_sel] <= $signed(eff_calib_line256[159:128]);
+                                cal_k1_q14[e_sel] <= $signed(eff_calib_line256[191:160]);
+                                cal_k2_q14[e_sel] <= $signed(eff_calib_line256[223:192]);
+                                cal_k3_q14[e_sel] <= $signed(eff_calib_line256[255:224]);
+                            end else begin
+                                cal_k4_q14[e_sel]  <= $signed(eff_calib_line256[31:0]);
+                                cal_p1_q14[e_sel]  <= $signed(eff_calib_line256[63:32]);
+                                cal_p2_q14[e_sel]  <= $signed(eff_calib_line256[95:64]);
+                                cal_s1_q14[e_sel]  <= $signed(eff_calib_line256[127:96]);
+                                cal_s2_q14[e_sel]  <= $signed(eff_calib_line256[159:128]);
+                                cal_src_off[e_sel] <= eff_calib_line256[191:160];
+                                if (!e_sel && (eff_calib_line256[223:192] != 32'd0)) begin
+                                    cal_tan_fov_q14 <= $signed(eff_calib_line256[223:192]);
+                                end
+                                // Explicit presence bit `w15[16]` (`bit[240]`) allows overriding `xi_t = 0.0` (`dewarp`)!
+                                if (!e_sel && eff_calib_line256[240]) begin
+                                    cfg_dist_e_q14 <= $signed(eff_calib_line256[239:224]);
+                                end
+                                // Fail-closed dynamic DDR bounds & writeback non-alias check on per-eye `cal_src_off`
+                                src_rows64 = 64'(cfg_sh) + 64'(cfg_sh >> 1);
+                                src_span64 = (src_rows64 - 64'd1) * 64'(cfg_spitch)
+                                           + 64'(({1'b0, cfg_sw} + 17'd15) & ~17'd15);
+                                eye_base64 = 64'(cfg_src_pa) + 64'(eff_calib_line256[191:160]);
+                                eye_end64  = eye_base64 + src_span64;
+                                dst_span64 = (64'(cfg_views) - 64'd1) * ((64'(cfg_dh) * 64'(cfg_dpitch) * 64'd3) >> 1)
+                                           + ((64'(cfg_dh) + 64'(cfg_dh >> 1) - 64'd1) * 64'(cfg_dpitch))
+                                           + 64'(cfg_dw);
+                                dst_end64  = 64'(cfg_dst_ddr_pa) + dst_span64;
+                                cal_off_fault = eff_calib_line256[160]
+                                             || (eye_end64 > {{(64-PA_W-1){1'b0}}, cfg_addr_limit_pa})
+                                             || (cfg_wr_ddr && (64'(cfg_dst_ddr_pa) < eye_end64) && (eye_base64 < dst_end64));
                             end
-                            if (!e_sel && (assembled_rd_line256[239:224] != 16'd0)) begin
-                                cfg_dist_e_q14 <= $signed(assembled_rd_line256[239:224]);
+                            if (cal_off_fault) begin
+                                ext_model_fault <= 1'b1;
+                                state           <= PP_DONE;
+                            end else if (load_line_idx == (cfg_dual_eye ? 7'd3 : 7'd1)) begin
+                                state <= PP_RAY_SETUP;
+                            end else begin
+                                load_line_idx    <= load_line_idx + 7'd1;
+                                ddr_rd_req_valid <= 1'b1;
+                                ddr_rd_req_addr  <= {cfg_calib_pa[PA_W-1:5], 5'd0}
+                                                  + {{(PA_W-13){1'b0}}, ({1'b0, load_line_idx} + (cfg_calib_pa[4] ? 8'd2 : 8'd1)), 5'd0};
                             end
-                        end
-                        if (load_line_idx == (cfg_dual_eye ? 7'd3 : 7'd1)) begin
-                            state <= PP_RAY_SETUP;
-                        end else begin
-                            load_line_idx    <= load_line_idx + 7'd1;
-                            ddr_rd_req_valid <= 1'b1;
-                            ddr_rd_req_addr  <= {cfg_calib_pa[PA_W-1:5], 5'd0}
-                                              + {{(PA_W-13){1'b0}}, ({1'b0, load_line_idx} + 8'd1), 5'd0};
                         end
                     end
                 end
 
-                // Load 2048-byte (`64 x 32B`) 16x16 Q16.8 Coarse Control-Mesh into SRAM[256..319]
+                // Load 2048-byte (`64 x 32B`) 16x16 Q16.8 Coarse Control-Mesh from 16B/32B-aligned `cfg_calib_pa` into SRAM[256..319]
                 PP_LOAD_MESH: begin
                     if (rd_line256_done) begin
-                        tc_ce    <= 1'b1;
-                        tc_we    <= 1'b1;
-                        tc_idx   <= 9'd256 + {2'd0, load_line_idx};
-                        tc_wdata <= assembled_rd_line256;
-                        if (load_line_idx == 7'd63) begin
-                            state <= PP_RAY_SETUP;
+                        calib_hi128_q <= assembled_rd_line256[255:128];
+                        if (cfg_calib_pa[4] && !calib_unaligned_primed) begin
+                            calib_unaligned_primed <= 1'b1;
+                            ddr_rd_req_valid       <= 1'b1;
+                            ddr_rd_req_addr        <= {cfg_calib_pa[PA_W-1:5], 5'd0} + PA_W'(32);
                         end else begin
-                            load_line_idx    <= load_line_idx + 7'd1;
-                            ddr_rd_req_valid <= 1'b1;
-                            ddr_rd_req_addr  <= {cfg_calib_pa[PA_W-1:5], 5'd0}
-                                              + {{(PA_W-13){1'b0}}, ({1'b0, load_line_idx} + 8'd1), 5'd0};
+                            tc_ce    <= 1'b1;
+                            tc_we    <= 1'b1;
+                            tc_idx   <= 9'd256 + {2'd0, load_line_idx};
+                            tc_wdata <= eff_calib_line256;
+                            if (load_line_idx == 7'd63) begin
+                                state <= PP_RAY_SETUP;
+                            end else begin
+                                load_line_idx    <= load_line_idx + 7'd1;
+                                ddr_rd_req_valid <= 1'b1;
+                                ddr_rd_req_addr  <= {cfg_calib_pa[PA_W-1:5], 5'd0}
+                                                  + {{(PA_W-13){1'b0}}, ({1'b0, load_line_idx} + (cfg_calib_pa[4] ? 8'd2 : 8'd1)), 5'd0};
+                            end
                         end
                     end
                 end
@@ -1328,8 +1415,9 @@ module opennpu_pano_proj_2d #(
 
                 PP_WAIT_LUMA: begin
                     if (tc_rd_valid_q) begin
-                        luma_line_buf <= tc_rdata;
-                        state         <= PP_FETCH_CHROMA;
+                        luma_line_buf    <= tc_rdata;
+                        chroma_vert_pass <= 1'b0;
+                        state            <= PP_FETCH_CHROMA;
                     end else if (rd_line256_done) begin
                         luma_line_buf               <= assembled_rd_line256;
                         tc_ce                       <= 1'b1;
@@ -1338,6 +1426,7 @@ module opennpu_pano_proj_2d #(
                         tc_wdata                    <= assembled_rd_line256;
                         cache_tags[luma_set_idx]    <= luma_line_pa[PA_W-1:5];
                         tag_valid_bmp[luma_set_idx] <= 1'b1;
+                        chroma_vert_pass            <= 1'b0;
                         state                       <= PP_FETCH_CHROMA;
                     end
                 end
@@ -1407,12 +1496,20 @@ module opennpu_pano_proj_2d #(
                 end
 
                 PP_CORNER_RGB: begin
-                    corner_rgb8[corner_idx] <= cur_corner_rgb;
-                    if (corner_idx == 2'd3) begin
-                        state <= PP_EYE_DONE;
+                    if (need_vert_chroma && !chroma_vert_pass) begin
+                        u_h_cur_q        <= u_horiz_cur;
+                        v_h_cur_q        <= v_horiz_cur;
+                        chroma_vert_pass <= 1'b1;
+                        state            <= PP_FETCH_CHROMA;
                     end else begin
-                        corner_idx <= corner_idx + 2'd1;
-                        state      <= PP_FETCH_LUMA;
+                        chroma_vert_pass        <= 1'b0;
+                        corner_rgb8[corner_idx] <= cur_corner_rgb;
+                        if (corner_idx == 2'd3) begin
+                            state <= PP_EYE_DONE;
+                        end else begin
+                            corner_idx <= corner_idx + 2'd1;
+                            state      <= PP_FETCH_LUMA;
+                        end
                     end
                 end
 
@@ -1439,7 +1536,7 @@ module opennpu_pano_proj_2d #(
                     reg         end_of_tile_row, beat_full, flush_onchip_now;
                     reg [2*AXI_DATA_W + 2*AXI_STRB_W - 1 : 0] packed_y;
 
-                    end_of_tile_row = (loc_x == 5'd15) || (cur_dst_x + 16'd1 >= cfg_dw);
+                    end_of_tile_row = (loc_x == 5'd15) || (({1'b0, cur_dst_x} + 17'd1) >= {1'b0, cfg_dw});
 
                     out_crc32_sig <= crc32_step_triple(out_crc32_sig, res_r, res_g, res_b);
 
@@ -1510,7 +1607,7 @@ module opennpu_pano_proj_2d #(
                     tile_uv_valid16 <= next_uv_valid16;
 
                     pend_ddr_y_row  <= cfg_wr_ddr && end_of_tile_row;
-                    pend_ddr_uv_row <= cfg_wr_ddr && end_of_tile_row && (loc_y[0] || (cur_dst_y + 16'd1 >= cfg_dh));
+                    pend_ddr_uv_row <= cfg_wr_ddr && end_of_tile_row && (loc_y[0] || (({1'b0, cur_dst_y} + 17'd1) >= {1'b0, cfg_dh}));
 
                     if (flush_onchip_now) begin
                         onchip_px_cnt   <= 3'd0;
@@ -1650,22 +1747,22 @@ module opennpu_pano_proj_2d #(
                 end
 
                 PP_NEXT_PIXEL: begin
-                    if ((loc_x < 5'd15) && (cur_dst_x + 16'd1 < cfg_dw)) begin
+                    if ((loc_x < 5'd15) && (({1'b0, cur_dst_x} + 17'd1) < {1'b0, cfg_dw})) begin
                         loc_x <= loc_x + 5'd1;
                         state <= PP_RAY_SETUP;
                     end else begin
                         loc_x <= 5'd0;
-                        if ((loc_y < 5'd15) && (cur_dst_y + 16'd1 < cfg_dh)) begin
+                        if ((loc_y < 5'd15) && (({1'b0, cur_dst_y} + 17'd1) < {1'b0, cfg_dh})) begin
                             loc_y <= loc_y + 5'd1;
                             state <= PP_RAY_SETUP;
                         end else begin
                             loc_y <= 5'd0;
-                            if (tile_x0 + 16'd16 < cfg_dw) begin
+                            if (({1'b0, tile_x0} + 17'd16) < {1'b0, cfg_dw}) begin
                                 tile_x0 <= tile_x0 + 16'd16;
                                 state   <= PP_RAY_SETUP;
                             end else begin
                                 tile_x0 <= 16'd0;
-                                if (tile_y0 + 16'd16 < cfg_dh) begin
+                                if (({1'b0, tile_y0} + 17'd16) < {1'b0, cfg_dh}) begin
                                     tile_y0 <= tile_y0 + 16'd16;
                                     state   <= PP_RAY_SETUP;
                                 end else begin

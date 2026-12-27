@@ -67,7 +67,7 @@
     },
     {
       "path": "runtime/firmware/opennpu_rv32_fw.c",
-      "sha256": "fa81345d82a58a1eed76d75e41fa3096fe3d6c1ad94c99c104afd4d17f1f904d"
+      "sha256": "0e6cab68580112fafa59a20fc1fa98d7d8db8eac953c24e940094bf67217f006"
     },
     {
       "path": "runtime/hal/opennpu_allocator.c",
@@ -111,11 +111,11 @@
     },
     {
       "path": "runtime/hal/opennpu_umq.c",
-      "sha256": "1e4fc9efaa75d22c250aa42daa1019828788ba34f12b1cb3a6cde1b35aeeb510"
+      "sha256": "e4711a9be6b5318ba24ccb47db2d5c33586f5f46e50973cdb6efce9b459ccfce"
     },
     {
       "path": "runtime/hal/opennpu_umq.h",
-      "sha256": "bea33b6c2601947c2b8fbfa43926ffa0b48e2b9adff0ef66df23f72cfe2a4dcc"
+      "sha256": "a1d6258e47aa80d7c0a334d5d2e6cf08cea283cd8a1e5d77274dd6f21beb4cd1"
     },
     {
       "path": "runtime/Makefile",

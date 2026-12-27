@@ -462,6 +462,7 @@ class DecodedCmd:
     win_ops: list[tuple[str, int, int, int]] | None = None
     op20_meta: dict[str, Any] | None = None
     op21_meta: dict[str, Any] | None = None
+    op22_calib_span: tuple[int, int] | None = None
     dma_pipe_meta: dict[str, Any] | None = None
     aux_meta_warnings: list[str] = field(default_factory=list)
 
@@ -1004,6 +1005,7 @@ def decode_and_validate_record(
     imem_words_raw: list[int | None] | None = None,
     allow_m1_fold: bool = True,
     allow_asic_ext: bool = False,
+    image_bytes: bytes | None = None,
 ) -> DecodedCmd:
     """Independently decode & bounds-check one 64B wire format v2 record matching the OpenNPU v1.0 ABI."""
     if len(rec) != 64:
@@ -1478,7 +1480,7 @@ def decode_and_validate_record(
             #   - Internal phase-aligned RGB8 4-tap bilinear resampling
             #   - Branch 1 (`write_onchip`): RGB8 / Norm INT8 / Norm Q8.8 -> On-Chip SRAM
             #   - Branch 2 (`write_ddr`): RGB2YUV Dual-Plane NV12 -> LPDDR for Display / Bring-Up
-            if (fl >> 23) != 0 or any(a != 0 for a in args[9:]):
+            if (fl >> 23) != 0 or (args[9] >> 17) != 0 or any(a != 0 for a in args[10:]):
                 raise FormalVerificationError('ILLEGAL_PANO_FLAGS', f'OP22 flags={fl:#x} or tail args', page=page, cmd=cl)
             cfg16 = (fl >> 2) & 0xFFFF
             num_views = (fl >> 18) & 0xF
@@ -1525,20 +1527,49 @@ def decode_and_validate_record(
             if (not write_onchip and dst_sram != 0) or (not write_ddr and dst_ddr != 0):
                 raise FormalVerificationError('BAD_PANO_ALIGN', 'OP22 disabled branch address must be 0', page=page, cmd=cl)
 
-            nv12_src_rows = src_h + (src_h // 2)
-            src_end = src_base + (nv12_src_rows - 1) * pitch + _ceil16(src_w)
-            if src_end > DDR_LIMIT:
-                raise FormalVerificationError('DDR_OOB', f'OP22 NV12 Y+UV source OOB {src_end:#x}', page=page, cmd=cl)
-            _add_ivs(cmd.reads, 'DDR', [(src_base, src_end)])
-
             if tgt == 3 and calib_ddr == 0:
                 raise FormalVerificationError('BAD_PANO_MESH_ADDR', 'OP22 COARSE_MESH requires calib_or_mesh_ddr != 0', page=page, cmd=cl)
             calib_bytes = 2048 if tgt == 3 else (128 if dual_eye else 64)
+            eye_offsets: tuple[int, ...] = (0,)
             if calib_ddr != 0:
                 calib_end = calib_ddr + calib_bytes
                 if calib_end > DDR_LIMIT:
                     raise FormalVerificationError('DDR_OOB', f'OP22 calib/mesh OOB {calib_end:#x}', page=page, cmd=cl)
                 _add_ivs(cmd.reads, 'DDR', [(calib_ddr, calib_end)])
+                if tgt != 3:
+                    if image_bytes is None or calib_end > len(image_bytes):
+                        raise FormalVerificationError(
+                            'UNINIT_PANO_CALIB',
+                            f'OP22 calibration [{calib_ddr:#x}..{calib_end:#x}) outside static image '
+                            f'({0 if image_bytes is None else len(image_bytes):#x})',
+                            page=page, cmd=cl,
+                        )
+                    off0 = struct.unpack_from('<I', image_bytes, calib_ddr + 52)[0]
+                    if dual_eye:
+                        off1 = struct.unpack_from('<I', image_bytes, calib_ddr + 64 + 52)[0]
+                        eye_offsets = (off0, off1)
+                    else:
+                        eye_offsets = (off0,)
+                    cmd.op22_calib_span = (calib_ddr, calib_end)
+
+            nv12_src_rows = src_h + (src_h // 2)
+            src_span = (nv12_src_rows - 1) * pitch + _ceil16(src_w)
+            eff_src_ivs: list[tuple[int, int]] = []
+            for eye_i, eye_off in enumerate(eye_offsets):
+                if (eye_off & 1) != 0:
+                    raise FormalVerificationError(
+                        'BAD_PANO_ALIGN', f'OP22 eye{eye_i} cal_src_off={eye_off:#x} must be 2B-aligned', page=page, cmd=cl
+                    )
+                eff_src_base = src_base + eye_off
+                eff_src_end = eff_src_base + src_span
+                if eff_src_end > DDR_LIMIT:
+                    raise FormalVerificationError(
+                        'DDR_OOB',
+                        f'OP22 eye{eye_i} NV12 Y+UV source OOB {eff_src_end:#x} (base={src_base:#x} + off={eye_off:#x})',
+                        page=page, cmd=cl,
+                    )
+                eff_src_ivs.append((eff_src_base, eff_src_end))
+            _add_ivs(cmd.reads, 'DDR', eff_src_ivs)
 
             if write_onchip:
                 dst_sp = GROUPS[fl & 3]
@@ -1552,12 +1583,15 @@ def decode_and_validate_record(
                 _add_ivs(cmd.may_writes, dst_sp, [(dst_sram, sram_end)])
 
             if write_ddr:
-                nv12_out_bytes = _ceil16(num_views * ((dst_h * dst_w * 3) // 2))
-                ddr_out_end = dst_ddr + nv12_out_bytes
+                # RTL writes only actual Dual-Plane NV12 Y+UV bytes using byte WSTRB (e.g. 54B for 18x2),
+                # leaving tail padding bytes untouched. Certify only the exact written interval!
+                nv12_exact_bytes = num_views * ((dst_h * dst_w * 3) // 2)
+                ddr_out_end = dst_ddr + nv12_exact_bytes
                 if ddr_out_end > DDR_LIMIT:
                     raise FormalVerificationError('DDR_OOB', f'OP22 NV12 DDR writeback OOB {ddr_out_end:#x}', page=page, cmd=cl)
-                if dst_ddr < src_end and src_base < ddr_out_end:
-                    raise FormalVerificationError('PANO_DDR_ALIAS', 'OP22 NV12 DDR writeback aliases NV12 source', page=page, cmd=cl)
+                for eff_src_base, eff_src_end in eff_src_ivs:
+                    if dst_ddr < eff_src_end and eff_src_base < ddr_out_end:
+                        raise FormalVerificationError('PANO_DDR_ALIAS', 'OP22 NV12 DDR writeback aliases NV12 source', page=page, cmd=cl)
                 if calib_ddr != 0:
                     c_end = calib_ddr + calib_bytes
                     if dst_ddr < c_end and calib_ddr < ddr_out_end:
@@ -1778,7 +1812,7 @@ def verify_binary_program(
             dcmd = decode_and_validate_record(
                 rb, page=p, rec_idx=r_i, lane_seq=seen[eng], imem_depth=imem_depth,
                 imem_words_raw=imem_words_raw, allow_m1_fold=allow_m1_fold,
-                allow_asic_ext=asic_ext,
+                allow_asic_ext=asic_ext, image_bytes=image_bytes,
             )
             if (dcmd.op == 20 and total_op20 == 0 and not (dcmd.flags & 2)
                     and not task_start_clears_tags):
@@ -2031,6 +2065,15 @@ def verify_binary_program(
         # schedules are confluent and yield identical byte-level provenance!
         # ------------------------------------------------------------------
         for idx, c in enumerate(page_cmds):
+            # 0. Reject dynamically overwritten OP22 calibration blobs whose `cal_src_off` cannot be proven statically!
+            if c.op22_calib_span is not None:
+                cal_a, cal_b = c.op22_calib_span
+                if any(tag != 'UNINIT' for tag, _off, _ln in ddr_written_mem.read(cal_a, cal_b)):
+                    raise FormalVerificationError(
+                        'DYNAMIC_PANO_CALIB_FORBIDDEN',
+                        f'{c.label} calibration DDR[{cal_a:#x}..{cal_b:#x}) was dynamically modified in-program',
+                        page=p, cmd=c.label,
+                    )
             # 1. Verify ZERO uninitialized reads across ALL spaces (`DDR, W0, W1, X0, X1, IMEM`)!
             for sp, r_ivs in c.reads.items():
                 uninit_span = sym_mem[sp].find_uninit(r_ivs)

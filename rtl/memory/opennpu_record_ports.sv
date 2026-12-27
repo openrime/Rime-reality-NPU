@@ -1,7 +1,8 @@
 `timescale 1ns/1ps
 module opennpu_record_ports #(
-    parameter integer STRIP_LEGACY = 1,
-    parameter integer ENABLE_M1_FOLD  = 1
+    parameter integer STRIP_LEGACY    = 1,
+    parameter integer ENABLE_M1_FOLD  = 1,
+    parameter integer ENABLE_ASIC_EXT = 0
 ) (
     input wire [511:0] record_data,
     output reg valid
@@ -15,6 +16,28 @@ module opennpu_record_ports #(
     wire [3:0] pe_b = flags[1] ? 4'b0010 : 4'b0001;
     wire [3:0] pe_c = flags[2] ? 4'b1000 : 4'b0100;
     wire [3:0] dma_group = 4'b0001 << flags[1:0];
+
+    wire [15:0] op22_cfg16  = flags[17:2];
+    wire [2:0]  op22_tgt    = op22_cfg16[2:0];
+    wire [2:0]  op22_lens   = op22_cfg16[5:3];
+    wire [2:0]  op22_sfmt   = op22_cfg16[8:6];
+    wire [2:0]  op22_dfmt   = op22_cfg16[11:9];
+    wire        op22_wr_oc  = op22_cfg16[13];
+    wire        op22_wr_ddr = op22_cfg16[14];
+    wire [3:0]  op22_views  = flags[21:18];
+    wire        op22_ports_valid = (flags[31:23] == 9'd0) &&
+                                   (record_data[511:448] == 64'd0) &&
+                                   (record_data[447:433] == 15'd0) &&
+                                   (op22_tgt <= 3'd3) &&
+                                   (op22_lens != 3'd5) && (op22_lens != 3'd7) &&
+                                   !((op22_lens == 3'd2) && (op22_tgt != 3'd3)) &&
+                                   (op22_sfmt <= 3'd1) &&
+                                   (op22_dfmt <= 3'd2) &&
+                                   (op22_wr_oc || op22_wr_ddr) &&
+                                   (op22_views >= 4'd1) && (op22_views <= 4'd8) &&
+                                   ((op22_tgt == 3'd1) || (op22_views == 4'd1)) &&
+                                   (op22_wr_oc ? ((read_groups == 4'd0) && (write_groups == dma_group))
+                                               : ((read_groups == 4'd0) && (write_groups == 4'd0) && (flags[1:0] == 2'd0)));
 
     // morph_mode==1 (flags[9:8]==2'd1), K32 (flags[13:12]==2'd1), and reserved flags[6:5]==2'b00.
     wire pe_fold_ok     = !flags[7] || ((ENABLE_M1_FOLD != 0) &&
@@ -94,6 +117,8 @@ module opennpu_record_ports #(
         if (engine==2 && opcode==20)
             valid = flags[31:2]==0 && record_data[511:256]==0 &&
                     read_groups==4'd0 && write_groups==4'd0;
+        if ((ENABLE_ASIC_EXT != 0) && engine==2 && opcode==22)
+            valid = op22_ports_valid;
         if (engine==1 && opcode==21)
             valid = flags[31:24]==0 && !flags[1] &&
                     flags[9:7]>=3'd1 && flags[9:7]<=3'd3 &&

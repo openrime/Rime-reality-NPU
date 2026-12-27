@@ -2,8 +2,9 @@
 module opennpu_control #(
     parameter integer MAX_BURST_BEATS = 128,
     parameter logic [32:0] DDR_LIMIT  = 33'h080000000,
-    parameter integer STRIP_LEGACY = 1,
-    parameter integer IMEM_DEPTH      = 256
+    parameter integer STRIP_LEGACY    = 1,
+    parameter integer IMEM_DEPTH      = 256,
+    parameter integer ENABLE_ASIC_EXT = 0
 ) (
     input  wire         clk, rst_n,
     input  wire         cmd_valid,
@@ -35,7 +36,7 @@ module opennpu_control #(
     output wire [1343:0] launch_payload,
     output reg  [4:0]   launch_softmax_check,
     (* DONT_TOUCH = "TRUE" *) output reg [10:0] launch_comp_op,
-    output wire [6:0]   launch_dma_flags,
+    output wire [7:0]   launch_dma_flags,
     output wire [11:0]  launch_read_groups, launch_write_groups,
     input  wire [2:0]   complete_valid, complete_error, engine_fatal,
     output wire [2:0]   complete_ready,
@@ -107,7 +108,8 @@ module opennpu_control #(
         .MAX_BURST_BEATS(MAX_BURST_BEATS),
         .DDR_LIMIT(DDR_LIMIT),
         .STRIP_LEGACY(STRIP_LEGACY),
-        .IMEM_DEPTH(IMEM_DEPTH)
+        .IMEM_DEPTH(IMEM_DEPTH),
+        .ENABLE_ASIC_EXT(ENABLE_ASIC_EXT)
     ) fetch(
         .clk, .rst_n, .cmd_valid, .cmd_ready, .cmd_addr, .cmd_counts, .cmd_physical_beats,
         .page_valid, .page_ready, .page_count, .record_valid, .record_ready, .record_data,
@@ -118,7 +120,12 @@ module opennpu_control #(
         .seal_valid, .seal_ready, .seal_error, .start_valid, .start_ready, .start_count,
         .head_valid, .head_ready, .head_wait, .head_payload, .head_read_groups, .head_write_groups, .head_dma_meta,
         .batch_done_valid, .batch_done_ready, .batch_done_error, .done_valid, .done_ready, .done_error);
-    opennpu_engine_dispatch #(.SEQ_W(16), .PAYLOAD_W(448), .STRIP_LEGACY(STRIP_LEGACY)) issue (
+    opennpu_engine_dispatch #(
+        .SEQ_W(16),
+        .PAYLOAD_W(448),
+        .STRIP_LEGACY(STRIP_LEGACY),
+        .ENABLE_ASIC_EXT(ENABLE_ASIC_EXT)
+    ) issue (
         .clk, .rst_n, .start_valid, .start_ready, .start_count, .head_valid, .head_ready, .head_wait,
         .head_payload, .head_read_groups, .head_write_groups, .head_dma_meta,
         .pf_reserve_x, .pf_head_valid, .pf_admit, .pf_invalidate,

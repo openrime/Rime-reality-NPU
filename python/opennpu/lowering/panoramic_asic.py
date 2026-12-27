@@ -51,6 +51,7 @@ from opennpu.isa.contract import (
     PANO_TGT_ERP,
     PANO_TGT_PINHOLE,
     PANO_TGT_UNIFIED_SPHERE,
+    decode_op22_dma_pano_project,
     encode_asic_op2_flags,
     encode_op19_dma_unfold3x3,
     encode_op22_dma_pano_project,
@@ -226,50 +227,67 @@ def sample_rgb8_bilinear_q16(
     *,
     wrap_x: bool = True,
 ) -> np.ndarray:
-    """Execute `Q0.16` fixed-point 4-tap bilinear resampling purely in phase-aligned `RGB8` space."""
+    """Execute hardware-exact `Q16.8 -> Q0.16` 4-tap bilinear resampling in phase-aligned `RGB8` space."""
     import numpy as np
 
     h, w, _ = rgb_plane.shape
-    u_arr = np.asarray(u, dtype=np.float64)
-    v_arr = np.asarray(v, dtype=np.float64)
+    u_q8 = np.clip(np.round(np.asarray(u, dtype=np.float64) * 256.0), -8388608, 8388607).astype(np.int64)
+    v_q8 = np.clip(np.round(np.asarray(v, dtype=np.float64) * 256.0), -8388608, 8388607).astype(np.int64)
+
+    x0_raw = u_q8 >> 8
+    y0_raw = v_q8 >> 8
+    wx_q8 = (u_q8 & 0xFF)[..., None]
+    wy_q8 = (v_q8 & 0xFF)[..., None]
 
     if wrap_x:
-        u_eff = np.mod(u_arr, float(w))
+        x0 = np.mod(x0_raw, w)
+        x1 = np.mod(x0_raw + 1, w)
     else:
-        u_eff = np.clip(u_arr, 0.0, float(w - 1))
-    v_eff = np.clip(v_arr, 0.0, float(h - 1))
-
-    x0 = np.floor(u_eff).astype(np.int32)
-    y0 = np.floor(v_eff).astype(np.int32)
-    fx_q16 = np.clip(np.round((u_eff - x0) * 65536.0), 0, 65536).astype(np.int64)
-    fy_q16 = np.clip(np.round((v_eff - y0) * 65536.0), 0, 65536).astype(np.int64)
-
-    if wrap_x:
-        x0 = np.mod(x0, w)
-        x1 = np.mod(x0 + 1, w)
-    else:
-        x0 = np.clip(x0, 0, w - 1)
-        x1 = np.clip(x0 + 1, 0, w - 1)
-    y0 = np.clip(y0, 0, h - 1)
-    y1 = np.clip(y0 + 1, 0, h - 1)
+        x0 = np.clip(x0_raw, 0, w - 1)
+        x1 = np.clip(x0_raw + 1, 0, w - 1)
+    y0 = np.clip(y0_raw, 0, h - 1)
+    y1 = np.clip(y0_raw + 1, 0, h - 1)
 
     p00 = rgb_plane[y0, x0].astype(np.int64)
-    p10 = rgb_plane[y0, x1].astype(np.int64)
-    p01 = rgb_plane[y1, x0].astype(np.int64)
+    p01 = rgb_plane[y0, x1].astype(np.int64)
+    p10 = rgb_plane[y1, x0].astype(np.int64)
     p11 = rgb_plane[y1, x1].astype(np.int64)
 
-    ifx = (65536 - fx_q16)[..., None]
-    ify = (65536 - fy_q16)[..., None]
-    fx = fx_q16[..., None]
-    fy = fy_q16[..., None]
+    one_m_wx = 256 - wx_q8
+    one_m_wy = 256 - wy_q8
+    w00 = one_m_wx * one_m_wy
+    w01 = wx_q8 * one_m_wy
+    w10 = one_m_wx * wy_q8
+    w11 = wx_q8 * wy_q8
 
-    w00 = (ifx * ify + 32768) >> 16
-    w10 = (fx * ify + 32768) >> 16
-    w01 = (ifx * fy + 32768) >> 16
-    w11 = (fx * fy + 32768) >> 16
-
-    out = (p00 * w00 + p10 * w10 + p01 * w01 + p11 * w11 + 32768) >> 16
+    out = (p00 * w00 + p01 * w01 + p10 * w10 + p11 * w11 + 32768) >> 16
     return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def compute_pano_macro_tile_rgb8_crc32(rgb_views: np.ndarray) -> int:
+    """Compute the exact hardware `OP22` IEEE 802.3 CRC-32 signature (`out_crc32_sig` / `CQE.w[6]`).
+
+    Matches `rtl/dma/opennpu_pano_proj_2d.sv` (`crc32_step_triple(out_crc32_sig, res_r, res_g, res_b)`):
+    feeds `[R, G, B]` bytes per pixel in `16x16` macro-tile traversal order
+    `(view_idx, tile_y0, tile_x0, loc_y, loc_x)`.
+    """
+    import numpy as np
+
+    arr = np.asarray(rgb_views, dtype=np.uint8)
+    if arr.ndim == 3:
+        arr = arr[None, ...]
+    if arr.ndim != 4 or arr.shape[3] != 3:
+        raise ValueError(f"Expected (V, H, W, 3) uint8 RGB8 views, got {arr.shape}")
+    num_v, dst_h, dst_w, _ = arr.shape
+    crc = 0
+    for v_i in range(num_v):
+        for ty0 in range(0, dst_h, 16):
+            ty1 = min(dst_h, ty0 + 16)
+            for tx0 in range(0, dst_w, 16):
+                tx1 = min(dst_w, tx0 + 16)
+                tile = np.ascontiguousarray(arr[v_i, ty0:ty1, tx0:tx1, :])
+                crc = zlib.crc32(tile.tobytes(), crc)
+    return crc & 0xFFFFFFFF
 
 
 def simulate_naive_unaligned_nv12_warp(
@@ -338,10 +356,15 @@ def pack_pano_calibration_blob(
       `w[4..12]` : `xi, k1, k2, k3, k4, p1, p2, s1, s2` in signed `Q17.14` (`1.0 = 16384`)
       `w[13]`    : `eye_src_offset_byte` (`uint32` DDR byte offset for separate second-eye frame)
       `w[14]`    : `fov_tan_half_q14` (`tan(fov/2)` in `Q17.14`, `0` = keep default `90 deg`)
-      `w[15]`    : `sphere_dist_q14` (`UnifiedSphere` $\\xi_t$ in `Q2.14`, `0` = keep command default)
+      `w[15]`    : `[15:0] = sphere_dist_q14` (`UnifiedSphere` $\\xi_t$ in signed `Q2.14`),
+                   `[16] = sphere_dist_present` (`1` overrides `\\xi_t`, including exact `0.0` dewarp!)
     """
     tan_q14 = int(round(math.tan(math.radians(fov_deg) * 0.5) * 16384.0)) if fov_deg is not None else 0
-    dist_q14 = (int(round(sphere_dist * 16384.0)) & 0xFFFF) if sphere_dist is not None else 0
+    if sphere_dist is not None:
+        dist_i16 = max(-32768, min(32767, int(round(float(sphere_dist) * 16384.0))))
+        dist_q14 = (1 << 16) | (dist_i16 & 0xFFFF)
+    else:
+        dist_q14 = 0
 
     def _pack_eye(p: dict[str, float], is_eye0: bool) -> bytes:
         fx_q8 = int(round(float(p.get("fx", 128.0)) * 256.0))
@@ -405,6 +428,7 @@ def generate_target_rays(
     sphere_dist: float = 0.5,
     unified_preset: str | None = None,
     endpoint_knots: bool = False,
+    aspect_override: float | None = None,
 ) -> np.ndarray:
     """Generate unit 3D camera rays of shape `(num_views, dst_h, dst_w, 3)` for a target projection."""
     import numpy as np
@@ -421,6 +445,7 @@ def generate_target_rays(
         ys = (np.arange(dst_h, dtype=np.float64) + 0.5) / float(dst_h)
         xs = (np.arange(dst_w, dtype=np.float64) + 0.5) / float(dst_w)
     grid_y, grid_x = np.meshgrid(ys, xs, indexing="ij")
+    aspect = float(aspect_override) if aspect_override is not None else (float(dst_w) / float(dst_h))
 
     if target_model == PANO_TGT_ERP:
         lon = (grid_x * 2.0 - 1.0) * math.pi
@@ -431,7 +456,6 @@ def generate_target_rays(
 
     if target_model == PANO_TGT_PINHOLE:
         tan_half = math.tan(math.radians(fov_deg) * 0.5)
-        aspect = float(dst_w) / float(dst_h)
         xc = (grid_x * 2.0 - 1.0) * tan_half * aspect
         yc = (1.0 - grid_y * 2.0) * tan_half
         zc = np.ones_like(xc)
@@ -449,7 +473,6 @@ def generate_target_rays(
 
     if target_model == PANO_TGT_UNIFIED_SPHERE:
         tan_half = math.tan(math.radians(fov_deg) * 0.5)
-        aspect = float(dst_w) / float(dst_h)
         mx = (grid_x * 2.0 - 1.0) * tan_half * aspect
         my = (1.0 - grid_y * 2.0) * tan_half
         r2 = mx * mx + my * my
@@ -589,6 +612,8 @@ def lower_custom_lens_to_coarse_mesh_16x16(
     *,
     src_h: int,
     src_w: int,
+    dst_h: int | None = None,
+    dst_w: int | None = None,
     target_model: int = PANO_TGT_PINHOLE,
     fov_deg: float = 110.0,
     imu_quat_wxyz: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0),
@@ -596,13 +621,14 @@ def lower_custom_lens_to_coarse_mesh_16x16(
 ) -> tuple[bytes, np.ndarray]:
     """Compile any registered custom lens (e.g. `'double_sphere'`) into a 2048B `16x16` `Q16.8` control mesh.
 
-    The resulting 2048-byte table (`256 x (int32 u_q16_8, int32 v_q16_8)`) fits inside the 16 KB
-    Zero-TDP Pano Tile Cache SRAM and executes at 1 pixel/cycle in `OP22` (`target_model=3`, `lens_model=2`).
+    Control knots span the canonical normalized domain `i / 15` (`[-1, +1]`), matching
+    `evaluate_coarse_mesh_16x16` and RTL `PP_RAY_SETUP -> PP_MESH_WAIT` (`((x + 0.5)/W)*15`).
     """
     import numpy as np
 
     if lens_name not in _CUSTOM_LENS_REGISTRY:
         raise KeyError(f"Unregistered custom lens {lens_name!r}; registered: {sorted(_CUSTOM_LENS_REGISTRY)}")
+    aspect_ov = (float(dst_w) / float(dst_h)) if (dst_h is not None and dst_w is not None) else None
     rays_16 = generate_target_rays(
         target_model=target_model,
         dst_h=16,
@@ -610,6 +636,7 @@ def lower_custom_lens_to_coarse_mesh_16x16(
         num_views=1,
         fov_deg=fov_deg,
         endpoint_knots=True,
+        aspect_override=aspect_ov,
     )[0]
     rays_16 = rotate_rays_by_quaternion(rays_16, imu_quat_wxyz)
     u16, v16 = _CUSTOM_LENS_REGISTRY[lens_name](rays_16, src_h, src_w, dict(lens_params or {}))
@@ -780,8 +807,8 @@ def simulate_pano_projection_pipeline(
             ddr_uv_list.append(uvv)
             ddr_blobs.append(pack_nv12_dual_plane(yv, uvv))
     nv12_blob = b"".join(ddr_blobs)
-    sig_source = nv12_blob if write_ddr_nv12 else (onchip_tensor.tobytes() if onchip_tensor is not None else b"")
-    crc32_sig = zlib.crc32(sig_source) & 0xFFFFFFFF
+    crc32_sig = compute_pano_macro_tile_rgb8_crc32(rgb_views)
+    ddr_nv12_crc32 = zlib.crc32(nv12_blob) & 0xFFFFFFFF
 
     return {
         "phase_aligned_rgb8_views": rgb_views,
@@ -790,6 +817,7 @@ def simulate_pano_projection_pipeline(
         "ddr_nv12_y_views": ddr_y_list,
         "ddr_nv12_uv_views": ddr_uv_list,
         "ddr_nv12_bytes": nv12_blob,
+        "ddr_nv12_crc32": ddr_nv12_crc32,
         "out_crc32_sig": crc32_sig,
     }
 
@@ -900,8 +928,9 @@ def build_jepa360_panoramic_erp_schedule(
     fa = build_flash_attention_l1_schedule(
         seq_len=tokens, num_heads=6, head_dim=64, rope_mode="axial_2d", cross_view_frames=1, hw_profile=hw_profile
     )
-    l2_erp_bytes = 3 * erp_h * erp_w
-    nv12_disp_bytes = (erp_h * erp_w * 3) // 2 if write_ddr_nv12 else 0
+    dec_jepa_op22 = decode_op22_dma_pano_project(op22)
+    l2_erp_bytes = dec_jepa_op22["onchip_out_bytes"]
+    nv12_disp_bytes = dec_jepa_op22["nv12_ddr_out_bytes"]
 
     stages = [
         GraphStageDescriptor(
@@ -1008,7 +1037,7 @@ def build_pano_surround_6view_schedule(
         write_ddr_nv12=write_ddr_nv12,
         wrap_x=True,
     )
-    # Per-view on-chip tile streaming into X0 while all 6 views fit inside 4 MB Shared L2 (2.53 MB < 4 MB)
+    # Encode requested `(view_h, view_w)` and derive 32B-aligned 4 B/px Shared L2 footprint directly from decoder
     op22_view = encode_op22_dma_pano_project(
         dst_group="X0",
         src_nv12_base_byte=0x0010_0000,
@@ -1016,8 +1045,8 @@ def build_pano_surround_6view_schedule(
         dst_nv12_ddr_byte=0x0100_0000 if write_ddr_nv12 else 0,
         src_h=src_h,
         src_w=src_w,
-        dst_h=128,
-        dst_w=128,
+        dst_h=view_h,
+        dst_w=view_w,
         src_row_pitch=src_w,
         target_model=PANO_TGT_PINHOLE,
         lens_model=PANO_LENS_ERP,
@@ -1029,8 +1058,11 @@ def build_pano_surround_6view_schedule(
         num_views=num_views,
         mcast_both=True,
     )
-    l2_views_bytes = num_views * 3 * view_h * view_w
-    ddr_nv12_bytes = num_views * ((view_h * view_w * 3) // 2) if write_ddr_nv12 else 0
+    dec_surround_op22 = decode_op22_dma_pano_project(op22_view)
+    assert (dec_surround_op22["dst_h"], dec_surround_op22["dst_w"]) == (view_h, view_w)
+    assert dec_surround_op22["num_views"] == num_views
+    l2_views_bytes = dec_surround_op22["onchip_out_bytes"]
+    ddr_nv12_bytes = dec_surround_op22["nv12_ddr_out_bytes"]
     fa_6v = build_flash_attention_l1_schedule(
         seq_len=(view_h // 16) * (view_w // 16),
         num_heads=6,
@@ -1094,20 +1126,49 @@ def build_pano_post_silicon_bringup_plan(
     target_model: int = PANO_TGT_UNIFIED_SPHERE,
     lens_model: int = PANO_LENS_EQUIDISTANT,
     src_fmt: int = PANO_SRC_NV12_BT601,
+    sphere_dist: float = 0.5,
+    fov_deg: float = 90.0,
+    unified_preset: str | None = None,
     hw_profile: str = "asic_n12_700m",
 ) -> dict[str, Any]:
     """Build & formally verify a standalone `num_stages=0` Post-Silicon Bring-Up / Display Engine NV12 plan.
 
-    Emits a single-record 64-byte Wire-ABI `OP22` program with `write_onchip=False, write_ddr_nv12=True`
-    (zero PE/VPU involvement) and proves 100% `NV12` output DDR coverage via `symmem.verify_binary_program`.
+    Emits a single-record 64-byte Wire-ABI `OP22` program AND a matching 64-byte User-Mode SQE with
+    `write_onchip=False, write_ddr_nv12=True` (zero PE/VPU involvement), embeds a 64-byte calibration
+    block carrying the exact `fov_deg` and `sphere_dist`, and proves 100% exact `NV12` output DDR
+    coverage via `symmem.verify_binary_program`.
     """
     img = bytearray(0x40000)
     table_off = 0x1000
     cmd_off = 0x2000
+    calib_off = 0x3000
     src_off = 0x4000
     out_off = 0x20000
 
-    nv12_out_bytes = ((dst_h * dst_w * 3) // 2 + 15) & ~15
+    if unified_preset is not None:
+        if unified_preset not in UNIFIED_SPHERE_PRESETS:
+            raise ValueError(f"Unknown unified_preset {unified_preset!r}")
+        sphere_dist, fov_deg = UNIFIED_SPHERE_PRESETS[unified_preset]
+    dist_q14 = max(-32768, min(32767, int(round(float(sphere_dist) * 16384.0))))
+    tan_fov_q14 = int(round(math.tan(math.radians(float(fov_deg)) * 0.5) * 16384.0))
+
+    default_xi = 0.75 if lens_model in (PANO_LENS_MEI, PANO_LENS_OMNI_RADTAN_PRO) else 0.0
+    cal_blob = pack_pano_calibration_blob(
+        {
+            "fx": float(src_w) * 0.5,
+            "fy": float(src_h) * 0.5,
+            "cx": (float(src_w) - 1.0) * 0.5,
+            "cy": (float(src_h) - 1.0) * 0.5,
+            "xi": default_xi,
+        },
+        fov_deg=float(fov_deg),
+        sphere_dist=float(sphere_dist),
+    )
+    img[calib_off : calib_off + len(cal_blob)] = cal_blob
+
+    src_row_pitch = max(64, (src_w + 15) & ~15)
+    nv12_out_bytes = (dst_h * dst_w * 3) // 2
+    nv12_alloc_bytes = (nv12_out_bytes + 15) & ~15
     cfg16 = pack_pano_cfg16(
         target_model=target_model,
         lens_model=lens_model,
@@ -1126,7 +1187,8 @@ def build_pano_post_silicon_bringup_plan(
         src_w=src_w,
         dst_h=dst_h,
         dst_w=dst_w,
-        src_row_pitch=max(64, (src_w + 15) & ~15),
+        src_row_pitch=src_row_pitch,
+        calib_or_mesh_ddr_byte=calib_off,
         target_model=target_model,
         lens_model=lens_model,
         src_fmt=src_fmt,
@@ -1134,6 +1196,7 @@ def build_pano_post_silicon_bringup_plan(
         write_onchip=False,
         write_ddr_nv12=True,
         wrap_x=True,
+        sphere_dist_q14=dist_q14,
     )
     # Single DMA record (engine=2, rg=0, wg=0 because write_onchip=False)
     struct.pack_into("<4I", img, table_off, 0x4E315047, 2, cmd_off, 1)
@@ -1164,12 +1227,21 @@ def build_pano_post_silicon_bringup_plan(
         dst_w=dst_w,
         dst_h=dst_h,
         pages_per_stage=0,
+        sphere_dist_q14=dist_q14,
+        calib_or_mesh_ddr_pa=calib_off,
+        src_nv12_pitch=src_row_pitch,
     )
     return {
         "image_bytes": bytes(img),
         "task": task,
         "symmem_report": symmem_rep,
         "pano_cfg16_hex": hex(cfg16),
+        "calib_ddr_byte": calib_off,
+        "sphere_dist_q14": dist_q14,
+        "fov_deg": float(fov_deg),
+        "fov_tan_half_q14": tan_fov_q14,
+        "nv12_out_bytes": nv12_out_bytes,
+        "nv12_alloc_bytes": nv12_alloc_bytes,
         "nv12_output_ddr_bytes": nv12_out_bytes,
         "umq_bringup_sqe_64b_hex": sqe.hex(),
     }

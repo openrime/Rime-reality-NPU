@@ -37,13 +37,20 @@ from opennpu.isa.contract import (
     encode_op22_dma_pano_project,
     pack_pano_cfg16,
 )
-from opennpu.isa.graph_plan import JOB_PANO_VISION, PRIO_VISION_RT, encode_pano_umq_sqe
+from opennpu.isa.graph_plan import (
+    JOB_PANO_VISION,
+    PRIO_VISION_RT,
+    decode_pano_umq_sqe,
+    encode_pano_umq_sqe,
+)
 from opennpu.lowering.panoramic_asic import (
     build_jepa360_panoramic_erp_schedule,
     build_pano_post_silicon_bringup_plan,
     build_pano_surround_6view_schedule,
+    compute_pano_macro_tile_rgb8_crc32,
     conv3x3_circular_wrap_x,
     evaluate_coarse_mesh_16x16,
+    generate_target_rays,
     lower_custom_lens_to_coarse_mesh_16x16,
     nv12_to_phase_aligned_rgb8_plane,
     pack_pano_calibration_blob,
@@ -184,11 +191,20 @@ class PanoramicProjectionAsicTests(unittest.TestCase):
         self.assertEqual((dec18["dst_w"], dec18["dst_h"]), (18, 2))
         # 18 px * 8 B/px = 144 -> 32B-aligned raster row pitch = 160 B -> 2 rows = 320 B
         self.assertEqual(dec18["onchip_out_bytes"], 320)
+        # Exact definitely-written NV12 byte count = 54 B vs 16B-aligned allocation footprint = 64 B!
+        self.assertEqual(dec18["nv12_ddr_out_bytes"], 54)
+        self.assertEqual(dec18["nv12_ddr_alloc_bytes"], 64)
 
-        cal1 = pack_pano_calibration_blob({"fx": 320.0, "fy": 320.0, "cx": 639.5, "cy": 359.5, "xi": 0.85, "k1": -0.05})
+        cal1 = pack_pano_calibration_blob(
+            {"fx": 320.0, "fy": 320.0, "cx": 639.5, "cy": 359.5, "xi": 0.85, "k1": -0.05},
+            sphere_dist=0.0,
+        )
         cal2 = pack_pano_calibration_blob({"fx": 320.0}, {"fx": 318.0, "cx": 1919.5}, fov_deg=110.0)
         self.assertEqual(len(cal1), 64)
         self.assertEqual(len(cal2), 128)
+        # Verify explicit w15[16] presence bit for UnifiedSphere dewarp xi = 0.0
+        cal1_words = struct.unpack("<14i2I", cal1)
+        self.assertEqual(cal1_words[15], 0x00010000)
 
         # High-resolution 4096x2048 forward ray coordinate check
         fwd_ray = np.array([[[0.0, 0.0, 1.0]]], dtype=np.float64)
@@ -274,6 +290,100 @@ class PanoramicProjectionAsicTests(unittest.TestCase):
         )
         rep_m = verify_binary_program(img_m, task_m)
         self.assertTrue(rep_m["passed"])
+
+        # 7. Exact NV12 `must_writes` byte granularity on non-16B-aligned `18x2` (`54` B exact, NOT rounded to `64` B!)
+        p_18x2_ddr = encode_op22_dma_pano_project(
+            dst_group="W0",
+            src_nv12_base_byte=0x4000,
+            dst_sram_byte=0,
+            dst_nv12_ddr_byte=0x20000,
+            src_h=4,
+            src_w=36,
+            dst_h=2,
+            dst_w=18,
+            src_row_pitch=48,
+            write_onchip=False,
+            write_ddr_nv12=True,
+        )
+        img_54, task_54 = _build_single_op22_image(
+            flags=p_18x2_ddr[1],
+            args12=p_18x2_ddr[2:],
+            out_off=0x20000,
+            out_bytes=54,
+        )
+        rep_54 = verify_binary_program(img_54, task_54)
+        self.assertTrue(rep_54["passed"])
+        self.assertTrue(rep_54["output_ddr_100pct_written"])
+
+        _, task_64 = _build_single_op22_image(
+            flags=p_18x2_ddr[1],
+            args12=p_18x2_ddr[2:],
+            out_off=0x20000,
+            out_bytes=64,
+        )
+        with self.assertRaises(FormalVerificationError) as ctx_64:
+            verify_binary_program(img_54, task_64)
+        self.assertEqual(ctx_64.exception.code, "UNWRITTEN_OUTPUT_DDR")
+
+        # 8. Standalone `UnifiedSphere` `dewarp` (`xi = 0.0`, `fov = 95 deg`) bring-up plan certification
+        #    and exact parameter parity between Wire-ABI `image_bytes` and `umq_bringup_sqe_64b_hex`!
+        bringup_dewarp = build_pano_post_silicon_bringup_plan(
+            src_h=64,
+            src_w=128,
+            dst_h=2,
+            dst_w=18,
+            target_model=PANO_TGT_UNIFIED_SPHERE,
+            lens_model=PANO_LENS_EQUIDISTANT,
+            unified_preset="dewarp",
+        )
+        self.assertEqual(bringup_dewarp["nv12_out_bytes"], 54)
+        self.assertEqual(bringup_dewarp["nv12_output_ddr_bytes"], 54)
+        self.assertEqual(bringup_dewarp["nv12_alloc_bytes"], 64)
+        self.assertEqual(bringup_dewarp["sphere_dist_q14"], 0)
+        self.assertAlmostEqual(bringup_dewarp["fov_deg"], 95.0, places=4)
+        self.assertTrue(bringup_dewarp["symmem_report"]["output_ddr_100pct_written"])
+
+        wire_op22 = struct.unpack_from("<14I", bringup_dewarp["image_bytes"], 0x2008)
+        dec_wire = decode_op22_dma_pano_project(wire_op22)
+        dec_sqe = decode_pano_umq_sqe(bytes.fromhex(bringup_dewarp["umq_bringup_sqe_64b_hex"]))
+        self.assertEqual(dec_wire["sphere_dist_q14"], 0)
+        self.assertTrue(dec_wire["sphere_dist_present"])
+        self.assertEqual(dec_sqe["sphere_dist_q14"], 0)
+        self.assertEqual(dec_wire["calib_or_mesh_ddr_byte"], bringup_dewarp["calib_ddr_byte"])
+        self.assertEqual(dec_sqe["calib_or_mesh_ddr_pa"], bringup_dewarp["calib_ddr_byte"])
+        cal_w14, cal_w15 = struct.unpack_from("<ii", bringup_dewarp["image_bytes"], bringup_dewarp["calib_ddr_byte"] + 56)
+        self.assertEqual(cal_w14, bringup_dewarp["fov_tan_half_q14"])
+        self.assertEqual(cal_w15 & 0x1FFFF, 0x00010000)
+
+        # 9. Reject per-eye calibration `eye_src_offset_byte` causing `DDR_OOB` or `PANO_DDR_ALIAS`!
+        p_cal_chk = encode_op22_dma_pano_project(
+            dst_group="W0",
+            src_nv12_base_byte=0x4000,
+            dst_sram_byte=0,
+            dst_nv12_ddr_byte=0x20000,
+            src_h=64,
+            src_w=64,
+            dst_h=64,
+            dst_w=64,
+            src_row_pitch=64,
+            calib_or_mesh_ddr_byte=0x3000,
+            target_model=PANO_TGT_PINHOLE,
+            lens_model=PANO_LENS_PINHOLE_RADTAN,
+            write_onchip=False,
+            write_ddr_nv12=True,
+        )
+        raw_oob, task_oob = _build_single_op22_image(flags=p_cal_chk[1], args12=p_cal_chk[2:], out_off=0x20000, out_bytes=6144)
+        img_cal_oob = bytearray(raw_oob)
+        img_cal_oob[0x3000 : 0x3040] = pack_pano_calibration_blob({"fx": 32.0, "eye_src_offset_byte": 0x80000000})
+        with self.assertRaises(FormalVerificationError) as ctx_coob:
+            verify_binary_program(bytes(img_cal_oob), task_oob)
+        self.assertEqual(ctx_coob.exception.code, "DDR_OOB")
+
+        img_cal_alias = bytearray(raw_oob)
+        img_cal_alias[0x3000 : 0x3040] = pack_pano_calibration_blob({"fx": 32.0, "eye_src_offset_byte": 0x1C000})
+        with self.assertRaises(FormalVerificationError) as ctx_calias:
+            verify_binary_program(bytes(img_cal_alias), task_oob)
+        self.assertEqual(ctx_calias.exception.code, "PANO_DDR_ALIAS")
 
     def test_rgb8_to_nv12_and_phase_aligned_rgb8_resampling_eliminates_chroma_shift(self) -> None:
         # Static RGB8 panorama -> rgb8_to_nv12 -> Phase-Aligned RGB8 internal resampling vs Naive NV12 warp
@@ -388,14 +498,22 @@ class PanoramicProjectionAsicTests(unittest.TestCase):
     def test_panoramic_schedules_umq_sqe_and_model_zoo_recipes(self) -> None:
         jplan = build_jepa360_panoramic_erp_schedule()
         self.assertTrue(jplan.l2_fits_without_ddr_spill)
+        self.assertEqual(jplan.l2_erp_rgb8_bytes, 524_288)
         self.assertEqual(len(bytes.fromhex(jplan.umq_pano_sqe_64b_hex)), 64)
         w = struct.unpack("<16I", bytes.fromhex(jplan.umq_pano_sqe_64b_hex))
         self.assertEqual(w[0] & 0xFF, JOB_PANO_VISION)
         self.assertEqual((w[0] >> 8) & 0xFF, PRIO_VISION_RT)
 
         pplan = build_pano_surround_6view_schedule()
+        dec_pplan = decode_op22_dma_pano_project(tuple(pplan.op22_pano_payload))
+        self.assertEqual((dec_pplan["dst_h"], dec_pplan["dst_w"]), pplan.view_hw)
+        self.assertEqual(pplan.l2_all_views_rgb8_bytes, 3_538_944)
         self.assertTrue(pplan.l2_fits_without_ddr_spill)
         self.assertLessEqual(pplan.precision_contract["bf16_ratio"], 0.10)
+
+        pplan_8v = build_pano_surround_6view_schedule(num_views=8)
+        self.assertEqual(pplan_8v.l2_all_views_rgb8_bytes, 4_718_592)
+        self.assertFalse(pplan_8v.l2_fits_without_ddr_spill)
 
         sqe = encode_pano_umq_sqe(
             job_tag=0x55AA,
@@ -419,6 +537,85 @@ class PanoramicProjectionAsicTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as td:
                     tiny_req = recipes.build(rec, tiny=True, work_dir=td)
                     self.assertTrue(tiny_req["onnx"].endswith("_fragment.onnx"))
+
+    def test_vertical_chroma_phase_wide_fov_aspect_affine_mesh_and_exact_crc32(self) -> None:
+        # 1. Exact vertical `[3, 1]/4` chroma phase reconstruction + cross-stack `0x2D8C54C2` CRC-32!
+        y_8x8 = np.full((8, 8), 128, dtype=np.uint8)
+        uv_4x8 = np.empty((4, 8), dtype=np.uint8)
+        uv_4x8[:, 1::2] = 128
+        uv_4x8[0, 0::2] = 112
+        uv_4x8[1, 0::2] = 144
+        uv_4x8[2, 0::2] = 144
+        uv_4x8[3, 0::2] = 112
+
+        aligned_8x8 = nv12_to_phase_aligned_rgb8_plane(y_8x8, uv_4x8, bt709=False, wrap_x=False)
+        # Row y=2 sits between cy=1 (U=144, weight 3/4) and cy=0 (U=112, weight 1/4) -> U_al=136 -> B=147!
+        self.assertEqual(tuple(int(v) for v in aligned_8x8[:4, 0, 2]), (98, 114, 147, 163))
+        self.assertEqual(compute_pano_macro_tile_rgb8_crc32(aligned_8x8[None, ...]), 0x2D8C54C2)
+
+        node_lut = [-128, 9, 145, 282, 418, 555, 691, 828, 964, 1101, 1237, 1374, 1510, 1647, 1783, 1920]
+        mesh_8x8 = bytearray(2048)
+        for my_i in range(16):
+            for mx_i in range(16):
+                struct.pack_into("<2i", mesh_8x8, (my_i * 16 + mx_i) * 8, node_lut[mx_i], node_lut[my_i])
+        sim_8x8 = simulate_pano_projection_pipeline(
+            y_8x8,
+            uv_4x8,
+            dst_h=8,
+            dst_w=8,
+            target_model=PANO_TGT_COARSE_MESH,
+            lens_model=PANO_LENS_EXT_SLOT,
+            src_fmt=PANO_SRC_NV12_BT601,
+            onchip_fmt=PANO_ONCHIP_RGB8,
+            coarse_mesh_bytes=bytes(mesh_8x8),
+        )
+        self.assertEqual(sim_8x8["out_crc32_sig"], 0x2D8C54C2)
+        self.assertEqual(tuple(int(v) for v in sim_8x8["phase_aligned_rgb8_views"][0, :4, 0, 2]), (98, 114, 147, 163))
+
+        # 2. Registered zero-distortion affine pinhole (`640x640` and non-square `640x320`, 90 deg FOV)
+        register_custom_lens_model(
+            "zero_dist_pinhole_test",
+            lambda rays, sh, sw, p: (
+                float(p.get("fx", sw * 0.5)) * (rays[..., 0] / np.maximum(1e-6, rays[..., 2])) + (sw - 1.0) * 0.5,
+                float(p.get("fy", sh * 0.5)) * (-rays[..., 1] / np.maximum(1e-6, rays[..., 2])) + (sh - 1.0) * 0.5,
+            ),
+        )
+        mesh_640, _ = lower_custom_lens_to_coarse_mesh_16x16(
+            "zero_dist_pinhole_test",
+            src_h=640,
+            src_w=640,
+            dst_h=640,
+            dst_w=640,
+            fov_deg=90.0,
+            lens_params={"fx": 320.0, "fy": 320.0},
+        )
+        u_640, v_640 = evaluate_coarse_mesh_16x16(mesh_640, dst_h=640, dst_w=640)
+        self.assertAlmostEqual(float(u_640[0, 0]), 0.0, delta=0.01)
+        self.assertAlmostEqual(float(u_640[0, 639]), 639.0, delta=0.01)
+        self.assertAlmostEqual(float(v_640[0, 0]), 0.0, delta=0.01)
+        self.assertAlmostEqual(float(v_640[639, 0]), 639.0, delta=0.01)
+
+        mesh_nsq, _ = lower_custom_lens_to_coarse_mesh_16x16(
+            "zero_dist_pinhole_test",
+            src_h=320,
+            src_w=640,
+            dst_h=320,
+            dst_w=640,
+            fov_deg=90.0,
+            lens_params={"fx": 160.0, "fy": 160.0},
+        )
+        u_nsq, v_nsq = evaluate_coarse_mesh_16x16(mesh_nsq, dst_h=320, dst_w=640)
+        self.assertAlmostEqual(float(u_nsq[0, 0]), 0.0, delta=0.01)
+        self.assertAlmostEqual(float(u_nsq[0, 639]), 639.0, delta=0.01)
+        self.assertAlmostEqual(float(v_nsq[319, 0]), 319.0, delta=0.01)
+
+        # 3. Non-square `384x128` (3:1) and wide-FOV `150 deg` perspective rays stay monotonic (`x` never wraps negative!)
+        rays_3to1 = generate_target_rays(dst_h=128, dst_w=384, target_model=PANO_TGT_PINHOLE, fov_deg=90.0)
+        self.assertLess(float(rays_3to1[0, 64, 0, 0]), -0.90)
+        self.assertGreater(float(rays_3to1[0, 64, 383, 0]), 0.90)
+        rays_150 = generate_target_rays(dst_h=128, dst_w=128, target_model=PANO_TGT_PINHOLE, fov_deg=150.0)
+        self.assertLess(float(rays_150[0, 64, 0, 0]), -0.95)
+        self.assertGreater(float(rays_150[0, 64, 127, 0]), 0.95)
 
 
 if __name__ == "__main__":

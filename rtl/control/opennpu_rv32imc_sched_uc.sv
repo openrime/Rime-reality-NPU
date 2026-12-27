@@ -319,7 +319,7 @@ module opennpu_rv32imc_sched_uc #(
                         pano_src_h           <= sqe_data[335:320];
                         pano_num_views       <= (sqe_data[243:240] == 4'd0) ? 4'd1 : sqe_data[243:240];
                         pano_imu_quat_q14    <= {sqe_data[399:384], sqe_data[383:352], sqe_data[351:336]};
-                        pano_sphere_dist_q14 <= (sqe_data[415:400] == 16'd0) ? 16'd8192 : sqe_data[415:400];
+                        pano_sphere_dist_q14 <= sqe_data[415:400];
                         pano_calib_ddr_pa    <= {sqe_data[455:448], sqe_data[447:416]};
                         pano_dst_pitch       <= {4'd0, sqe_data[471:456]};
                         pano_route_sel       <= (sqe_data[473:472] == 2'd0) ? 2'b11 : (sqe_data[473:472] - 2'd1);

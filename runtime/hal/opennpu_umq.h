@@ -41,6 +41,9 @@ typedef struct opennpu_umq_ring {
     uint8_t            owns_backing_mem; /* 1 = Allocated internally via aligned heap for mock/test */
     uint8_t            isp_trigger_bound;
     opennpu_umq_sqe_t  isp_preset_sqe;   /* Pre-configured SQE fired by Camera ISP hardware pulse */
+    uint8_t           *mock_ddr_va;      /* Optional bound mock LPDDR image window for OP22 verification */
+    uint64_t           mock_ddr_pa;      /* 40-bit base physical address of `mock_ddr_va` */
+    size_t             mock_ddr_bytes;   /* Byte length of `mock_ddr_va` */
     /* Statistics */
     uint64_t           doorbell_writes;  /* Total MMIO doorbell pokes (0 syscalls!) */
     uint64_t           sqes_submitted;
@@ -127,6 +130,15 @@ void opennpu_umq_set_pano_calib_ext(opennpu_umq_sqe_t *sqe,
                                     uint16_t dst_nv12_pitch,
                                     uint32_t src_nv12_pitch,
                                     uint8_t route_override);
+
+/* Set UnifiedSphere target distance `xi_t` in signed Q2.14 (supports exact `0` for `dewarp` preset) */
+void opennpu_umq_set_pano_sphere_dist(opennpu_umq_sqe_t *sqe, int16_t sphere_dist_q14);
+
+/* Bind a mock LPDDR memory window in `mock_mode=1` so `OP22` executes bit-exact image projection & CRC32 */
+int opennpu_umq_bind_mock_ddr(opennpu_umq_ring_t *ring,
+                              void *ddr_va,
+                              uint64_t ddr_base_pa,
+                              size_t ddr_bytes);
 
 /* Zero-syscall enqueue into shared-memory SQ; set `ring_doorbell_now=1` to poke MMIO tail */
 int opennpu_umq_enqueue_sqe(opennpu_umq_ring_t *ring,

@@ -30,7 +30,7 @@
    - **In-Array Multi-Precision**: Executes `1.0×` **INT8 / W4A8** (`2048 MAC/cyc`), `0.5×` **W8A16** (`1024 MAC/cyc`, preserving high dynamic range for ViT outliers, continuous depth decoders, and iterative optical-flow GRU states), and `0.25×` **Native BF16** (`512 MAC/cyc` with FP32 accumulation for 3D geometric regression heads).
 
 2. **Dedicated Optical Flow, Panoramic Spherical Projection & Spatial Perception Acceleration**
-   - **Hardware 2D GridSample (`OP18`), $3 \times 3$ Unfold (`OP19`, incl. Periodic `Wrap-X`) & Panoramic Projection Transformer (`OP22`)**: Embedded inside the unified `128/256-bit` AXI4 DMA (`rtl/dma/opennpu_gridsample_2d.sv`, `rtl/dma/opennpu_pano_proj_2d.sv`). `OP22` strictly consumes **`NV12 (YUV420)`** (`BT.601`/`BT.709`) from LPDDR into a Zero-TDP 16 KB 2D Tile Cache, compensates `NV12` chroma siting phase offsets at all 4 bilinear corners via `YUV2RGB` to perform **phase-aligned `RGB8` internal grid resampling** (supporting `ERP`, `1..8`-view horizon-stabilized `Pinhole`, `UnifiedSphere`, `Equidistant`, `Mei`, `13-param OmniRadtanPro`, and `16×16` `CoarseMesh` extensibility for `DoubleSphere`), and simultaneously streams phase-aligned `RGB8` / normalized tensors into Shared L2 while writing **`RGB2YUV` Dual-Plane `NV12`** (+ IEEE CRC-32 signature) back to LPDDR for Display Engine / VENC feed and post-silicon bring-up.
+   - **Hardware 2D GridSample (`OP18`), $3 \times 3$ Unfold (`OP19`, incl. Periodic `Wrap-X`) & Panoramic Projection Transformer (`OP22`)**: Embedded inside the unified `128/256-bit` AXI4 DMA (`rtl/dma/opennpu_gridsample_2d.sv`, `rtl/dma/opennpu_pano_proj_2d.sv`). `OP22` strictly consumes **`NV12 (YUV420)`** (`BT.601`/`BT.709`) from LPDDR into a Zero-TDP 16 KB 2D Tile Cache, reconstructs co-sited `RGB8` at all 4 bilinear corners via **2D (horizontal odd-column + vertical `[3, 1]/4`) `NV12` chroma phase alignment** and `YUV2RGB` to execute **phase-aligned `RGB8` `Q0.16` 4-tap resampling** and true two-eye equatorial `smoothstep` seam blending (supporting per-eye calibrated `ERP`, `1..8`-view horizon-stabilized `Pinhole`, `UnifiedSphere` `dewarp..little_planet`, `Equidistant`, `Mei`, `PinholeRadTan`, `13-param OmniRadtanPro`, and `2048 B` `16×16` `CoarseMesh` extensibility for `DoubleSphere`), and simultaneously streams `RGB8` / ImageNet-normalized `INT8` / 3-channel `Q8.8` tensors into Shared L2 / Core L1 / Wire-ABI `W0..X1` scratchpads while writing 4-sample `2×2` box-averaged **`RGB2YUV` Dual-Plane `NV12`** (+ cross-stack `16×16` macro-tile `RGB8` IEEE 802.3 CRC-32 signature) back to LPDDR for Display Engine / VENC feed and post-silicon bring-up.
    - **64-Lane SIMD VPU with Zero-TDP Standard-Cell SFU**: Scales to `32 lanes/core` (`64 lanes` chip-wide), replaces all FPGA Block-RAM `initial` LUTs with 0-ULP synthesizable standard-cell `case` ROMs, and reuses the pipelined `exp2/rcp` datapath for zero-area-overhead `sigmoid` and `tanh` (**RAFT** ConvGRU gates) alongside Online Softmax, RMSNorm/LayerNorm, and 1D/2D/Proportional RoPE.
    - **6 MB Zero-TDP Foundry SRAM & 1-to-2 Hardware Multicast**: Combines `2 × 1 MB` Simple-2P (`1R1W`) Private L1 scratchpads with a `4 MB` Single-Port (`1RW`) Shared L2 (`configurable 3 MB / 4 MB / 8 MB`) and hardware atomic `TP=2` All-Reduce, keeping **DINOv3** FlashAttention-2 in L1, **RAFT** tiled 4D Correlation Volumes in L2, and **VGGT-Mobile** multi-view KV states on-chip.
 
@@ -117,6 +117,40 @@
 
 ---
 
+## Panoramic Image & Video Projection Transformer (`OP22`)
+
+Embedded directly inside the Central Perception DMA Spine (`rtl/dma/opennpu_pano_proj_2d.sv`), `OP_DMA_PANO_PROJECT` (`OP22`) eliminates CPU/GPU/DSP intervention between fisheye/360° camera `NV12` video streams, on-chip neural perception, and SoC Display Engine / VENC output:
+
+```text
+External LPDDR NV12 (YUV420, BT.601 / BT.709; static RGB8 pre-converted via rgb8_to_nv12)
+  |
+  +--> 16 KB Zero-TDP 2D Tile Cache (512 x 256b SP SRAM) + 64B/128B Per-Eye Calibration
+  |      or 2048B 16x16 Q16.8 Coarse Control-Mesh (16B/32B aligned, 128b & 256b AXI4)
+  |
+  +--> 64-Bit Overflow-Free Ray & Calibrated Lens Engine + SO(3) Q2.14 IMU Stabilization
+  |      Targets: ERP (0) | 1..8-View Pinhole (1) | UnifiedSphere xi=0..1.35 (2) | Mesh (3)
+  |      Lenses : ERP (0) | 4-Term Equidistant (1) | Mei (3) | PinholeRadTan (4)
+  |               13-Param OmniRadtanPro (6) | ExtSlot (2, DoubleSphere -> 16x16 Mesh)
+  |
+  +--> 2D Chroma Phase Alignment (Horiz 0.5-px + Vert [3,1]/4) -> YUV2RGB at 4 Corners
+  |      -> Phase-Aligned RGB8 Q0.16 4-Tap Bilinear + True 2-Eye Smoothstep Seam Blend
+  |
+  +====> Branch 1 (On-Chip NN Compute): 32B-Aligned Raster Stream -> Shared L2 / Core L1
+  |        or Leased Wire-ABI W0/W1/X0/X1 (`RGB8` 4B/px | `NORM_INT8` 4B/px | `NORM_Q88` 8B/px)
+  |
+  +====> Branch 2 (Display / VENC / Bring-Up): RGB2YUV + 4-Sample 2x2 UV Box Average
+           -> Byte-Exact Dual-Plane NV12 LPDDR Writeback + 16x16 Macro-Tile RGB8 CRC-32
+```
+
+| Stage / Capability | Hardware & Compiler Contract |
+| :--- | :--- |
+| **Unified External Input** | Strictly **`NV12 (YUV420)`** (`BT.601 = 0`, `BT.709 = 1`); non-NV12 external formats fail closed across `symmem`, RV32 firmware, and RTL (`status = ERR_BAD_PLAN`). |
+| **Internal Grid Resampling** | Reconstructs co-sited `RGB8` prior to bilinear weighting to eliminate `NV12` subsampled chroma phase fringing (`> 3 dB` PSNR gain on high-frequency color edges). |
+| **Calibration & Extensibility** | Per-eye 13-parameter DDR calibration (`fx, fy, cx, cy, xi, k1..k4, p1..p2, s1..s2, eye_src_off, fov, sphere_dist`); `register_custom_lens_model` lowers `DoubleSphere` / custom optics to a `2048 B` `16×16` `Q16.8` control mesh without RTL respin. |
+| **Dual Dispatch & Bring-Up** | Dispatched via 64B User-Mode `JOB_PANO_VISION` SQE (`num_stages = 0` standalone display/bring-up or `1..N` fused vision stages) or 64B Wire-ABI `OP22` records; emits bit-exact `CQE.w[6]` IEEE 802.3 CRC-32 across RTL, C11 HAL, and Python reference. |
+
+---
+
 ## TSMC N12 vs. TSMC N6 PPA Summary ($2 \times 1024$ MAC · 6 MB SRAM)
 
 | Metric (`85°C` Typical, 50% Effective Utilization) | TSMC N12 (`12FFC+` @ 700 MHz)<br>*Cost-Performance Sweet Spot* | TSMC N6 (`N6` @ 1.0 GHz)<br>*Wearable / High-Efficiency Flagship* |
@@ -158,7 +192,7 @@
 Rime-reality-NPU/
 ├── rtl/                 # Parameterized single-clock SystemVerilog ASIC RTL (1x256 golden up to 2x1024 / 4x1024)
 │   ├── control/         # RV32IMC scheduler uC, zero-syscall SQ/CQ Doorbell + ISP trigger, HW Command Queue
-│   ├── dma/             # Unified 128/256b AXI4 DMA, 40-bit Seg-MMU, 4-way cached 2D GridSample & 3x3 Unfold
+│   ├── dma/             # Unified 128/256b AXI4 DMA, 40-bit Seg-MMU, 2D GridSample/Unfold & OP22 Pano Projector
 │   ├── memory/          # Zero-TDP Foundry SP/2P SRAM wrappers, 1 MB L1, 4 MB Shared L2, 1-to-2 Multicast XBAR
 │   ├── pe/              # 4x256 clustered 1024-MAC core with INT8 / W4-g32 / W8A16 / Native BF16 support
 │   ├── vpu/             # 32-lane/core SIMD VPU & 0-ULP standard-cell SFU ROMs (incl. zero-area sigmoid/tanh)
@@ -166,14 +200,14 @@ Rime-reality-NPU/
 │   └── sim/             # Verilator testbenches for 256-PE Wire-ABI golden core & 2x1024 autonomous subsystem
 ├── asic/                # TSMC N12 (700 MHz) & N6 (1.0 GHz) DC/FC Tcl, SDC, SRAM JSONs, UPF, DFT/MBIST, SpyGlass/LEC
 ├── runtime/             # 100% Apache-2.0 C11/C++17 runtime stack (zero GPL dependencies)
-│   ├── firmware/        # On-chip RV32IMC autonomous graph/RAFT/PLE scheduler firmware & shared Wire-ABI
+│   ├── firmware/        # On-chip RV32IMC autonomous graph/pano/RAFT/PLE scheduler firmware & shared Wire-ABI
 │   ├── hal/             # Lock-free user-mode SQ/CQ Doorbell HAL (`rrnpu_umq.h`), pluggable allocator, CmdQueue API
 │   ├── runner/          # Multi-stage resident/chain runners & cryptographic receipt emitters
 │   └── llama_backend/   # W4-g32 ggml / VLM execution backend
 ├── python/              # Dual-track Python SDK & CLI (`rrnpu` primary brand + 100% `opennpu` toolchain compatibility)
 ├── model_eval/          # Case-by-case 3-tier simulation & PPA evaluation lab across 12 target model cases
 ├── examples/            # quickstart, offline_demo, custom_op, perception_raft_flow, perception_pano_projection, vlm_gemma4_ple
-├── benchmarks/          # TSMC N12 / N6 PPA & 9-family perception/VLM benchmark receipts and schemas
+├── benchmarks/          # TSMC N12 / N6 PPA & 11-family perception/panoramic/VLM benchmark receipts and schemas
 ├── docs/                # Microarchitecture, compiler/ISA, model zoo, TSMC 12nm/6nm signoff, and simulation guides
 ├── tests/               # Full-stack compiler, formal symmem verifier, C11 runtime, and zero-GPL hygiene tests
 └── release/             # Cryptographic runtime source manifest (`SOURCE_MANIFEST.json`)
@@ -225,7 +259,7 @@ make eval
 # 1) Single-cluster 256-PE 0-ULP OpenNPU Wire-ABI golden regression
 make sim JOBS=4 && make -C rtl/sim lint smoke JOBS=4
 
-# 2) Full 2x1024 MAC + 6 MB SRAM + 2D GridSample + RV32IMC + User-Mode SQ/CQ Doorbell subsystem
+# 2) Full 2x1024 MAC + 6 MB SRAM + 2D GridSample + OP22 Pano Projector + RV32IMC + SQ/CQ Doorbell subsystem
 make asic-lint asic-sim JOBS=4
 ```
 

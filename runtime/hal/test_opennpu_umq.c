@@ -161,6 +161,102 @@ int main(void)
     assert(opennpu_umq_poll_cq(&ring, &cqe) == 1);
     assert(((cqe.w[0] >> 16) & 0xFFu) == OPENNPU_CQE_STATUS_OK);
 
+    /* (d) Cross-stack bit-exact `16x16` macro-tile `RGB8` IEEE 802.3 CRC-32 (`0x2D8C54C2`),
+     *     vertical `[3,1]/4` chroma phase alignment, 16B-unaligned `+0x10` mesh load,
+     *     pixel-mutation sensitivity (proving C FW reads HW pixel CRC, not SQE header hash!),
+     *     and `UnifiedSphere` `xi = 0.0` dewarp vs `xi = 0.5` wide preset! */
+    static uint8_t mock_ddr[0x10000];
+    memset(mock_ddr, 0xEE, sizeof(mock_ddr));
+    assert(opennpu_umq_bind_mock_ddr(&ring, mock_ddr, 0x0000000100000000ULL, sizeof(mock_ddr)) == 0);
+
+    /* Populate 8x8 NV12 at +0x8000 (`0x01_0000_8000`): Y=128, V=128, U rows=[112, 144, 144, 112] */
+    memset(mock_ddr + 0x8000u, 128, 64u);
+    for (unsigned r_u = 0u; r_u < 4u; ++r_u) {
+        uint8_t u_row_val = (r_u == 1u || r_u == 2u) ? 144u : 112u;
+        for (unsigned c_u = 0u; c_u < 4u; ++c_u) {
+            mock_ddr[0x8040u + r_u * 8u + c_u * 2u]      = u_row_val;
+            mock_ddr[0x8040u + r_u * 8u + c_u * 2u + 1u] = 128u;
+        }
+    }
+
+    /* Populate 16B-unaligned (`+0x10`) affine 16x16 Coarse Mesh at `0x01_0000_A010` */
+    static const int32_t node_lut[16] = {
+        -128, 9, 145, 282, 418, 555, 691, 828, 964, 1101, 1237, 1374, 1510, 1647, 1783, 1920
+    };
+    for (unsigned my_u = 0u; my_u < 16u; ++my_u) {
+        for (unsigned mx_u = 0u; mx_u < 16u; ++mx_u) {
+            size_t off = 0xA010u + (size_t)((my_u * 16u + mx_u) * 8u);
+            int32_t u_v = node_lut[mx_u];
+            int32_t v_v = node_lut[my_u];
+            memcpy(mock_ddr + off,      &u_v, sizeof(int32_t));
+            memcpy(mock_ddr + off + 4u, &v_v, sizeof(int32_t));
+        }
+    }
+
+    uint16_t crc_mesh_cfg = OPENNPU_PANO_PACK_CFG16(
+        OPENNPU_PANO_TGT_COARSE_MESH, OPENNPU_PANO_LENS_EXT_SLOT,
+        OPENNPU_PANO_SRC_NV12_BT601, OPENNPU_PANO_ONCHIP_RGB8,
+        OPENNPU_PANO_CFG_WRITE_ONCHIP | OPENNPU_PANO_CFG_WRITE_DDR_NV12);
+    opennpu_umq_sqe_t crc_sqe;
+    opennpu_umq_build_pano_vision_sqe(&crc_sqe, 0x60Au, OPENNPU_PRIO_VISION_RT, 0u,
+                                      crc_mesh_cfg, 0u, 1u,
+                                      0x0000000100008000ULL, 8u, 8u,
+                                      0x00003000u, 0x000000010000C000ULL,
+                                      8u, 8u, NULL, 0u, 0u, 1u);
+    opennpu_umq_set_pano_calib_ext(&crc_sqe, 0x000000010000A010ULL, 8u, 8u, 0u);
+    assert(opennpu_umq_enqueue_sqe(&ring, &crc_sqe, 1) == 0);
+    assert(opennpu_umq_poll_cq(&ring, &cqe) == 1);
+    assert(((cqe.w[0] >> 16) & 0xFFu) == OPENNPU_CQE_STATUS_OK);
+    assert(cqe.w[6] == 0x2D8C54C2u); /* Matches RTL & Python 0-ULP! */
+
+    /* Mutate a single source luma pixel without touching ANY SQE word -> CQE.w[6] MUST change! */
+    mock_ddr[0x8000u] = 200u;
+    assert(opennpu_umq_enqueue_sqe(&ring, &crc_sqe, 1) == 0);
+    assert(opennpu_umq_poll_cq(&ring, &cqe) == 1);
+    assert(cqe.w[6] != 0x2D8C54C2u);
+    mock_ddr[0x8000u] = 128u;
+
+    /* Verify `UnifiedSphere` `xi = 0.0` dewarp (`opennpu_umq_set_pano_sphere_dist(&us_sqe, 0)`)
+     * is preserved distinctly from `xi = 0.5` (`8192`)! */
+    for (unsigned i_u = 0u; i_u < 64u; ++i_u) {
+        mock_ddr[0x8000u + i_u] = (uint8_t)(40u + (i_u * 3u));
+    }
+    uint16_t us_cfg = OPENNPU_PANO_PACK_CFG16(
+        OPENNPU_PANO_TGT_UNIFIED_SPHERE, OPENNPU_PANO_LENS_EQUIDISTANT,
+        OPENNPU_PANO_SRC_NV12_BT601, OPENNPU_PANO_ONCHIP_RGB8,
+        OPENNPU_PANO_CFG_WRITE_DDR_NV12);
+    opennpu_umq_sqe_t us_sqe;
+    opennpu_umq_build_pano_vision_sqe(&us_sqe, 0x60Bu, OPENNPU_PRIO_VISION_RT, 0u,
+                                      us_cfg, 0u, 1u,
+                                      0x0000000100008000ULL, 8u, 8u,
+                                      0u, 0x000000010000C200ULL,
+                                      8u, 8u, NULL, 0u, 0u, 1u);
+    opennpu_umq_set_pano_sphere_dist(&us_sqe, 0); /* Dewarp xi = 0.0 */
+    assert(opennpu_umq_enqueue_sqe(&ring, &us_sqe, 1) == 0);
+    assert(opennpu_umq_poll_cq(&ring, &cqe) == 1);
+    uint32_t crc_xi0 = cqe.w[6];
+
+    opennpu_umq_set_pano_sphere_dist(&us_sqe, 8192); /* Wide xi = 0.5 */
+    assert(opennpu_umq_enqueue_sqe(&ring, &us_sqe, 1) == 0);
+    assert(opennpu_umq_poll_cq(&ring, &cqe) == 1);
+    assert(crc_xi0 != cqe.w[6]);
+
+    /* Verify maximum accepted horizontal dimension `65534 x 2` terminates cleanly without 16-bit tile wrap! */
+    uint16_t maxw_cfg = OPENNPU_PANO_PACK_CFG16(
+        OPENNPU_PANO_TGT_ERP, OPENNPU_PANO_LENS_ERP,
+        OPENNPU_PANO_SRC_NV12_BT601, OPENNPU_PANO_ONCHIP_RGB8,
+        OPENNPU_PANO_CFG_WRITE_ONCHIP | OPENNPU_PANO_CFG_WRAP_X);
+    opennpu_umq_sqe_t maxw_sqe;
+    opennpu_umq_build_pano_vision_sqe(&maxw_sqe, 0x60Cu, OPENNPU_PRIO_VISION_RT, 0u,
+                                      maxw_cfg, 0u, 1u,
+                                      0x0000000100008000ULL, 8u, 8u,
+                                      0x00001000u, 0ULL,
+                                      65534u, 2u, NULL, 0u, 0u, 1u);
+    assert(opennpu_umq_enqueue_sqe(&ring, &maxw_sqe, 1) == 0);
+    assert(opennpu_umq_poll_cq(&ring, &cqe) == 1);
+    assert(((cqe.w[0] >> 16) & 0xFFu) == OPENNPU_CQE_STATUS_OK);
+    assert(cqe.w[6] != 0u);
+
     opennpu_umq_destroy(&ring);
     printf("test_opennpu_umq: PASS (0-syscall SQ/CQ Doorbell, RV32 FW, Preemption & ISP Trigger)\n");
     return 0;

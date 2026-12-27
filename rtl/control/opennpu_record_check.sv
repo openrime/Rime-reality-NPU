@@ -1,8 +1,9 @@
 `timescale 1ns/1ps
 module opennpu_record_check #(
-    parameter logic [32:0] DDR_LIMIT = 33'h080000000,
-    parameter integer STRIP_LEGACY = 1,
-    parameter integer IMEM_DEPTH      = 256
+    parameter logic [32:0] DDR_LIMIT  = 33'h080000000,
+    parameter integer STRIP_LEGACY    = 1,
+    parameter integer IMEM_DEPTH      = 256,
+    parameter integer ENABLE_ASIC_EXT = 0
 ) (
     input wire clk, rst_n,
     input wire in_valid,
@@ -31,7 +32,10 @@ module opennpu_record_check #(
     // Stage 1: Operand muxes & ports_ok pre-decode (0 DSPs; feeds DSP AREG/BREG)
     // -------------------------------------------------------------------------
     wire s1_ports_ok;
-    opennpu_record_ports #(.STRIP_LEGACY(STRIP_LEGACY)) ports(
+    opennpu_record_ports #(
+        .STRIP_LEGACY    (STRIP_LEGACY),
+        .ENABLE_ASIC_EXT (ENABLE_ASIC_EXT)
+    ) ports(
         .record_data(s1_data), .valid(s1_ports_ok)
     );
 
@@ -197,7 +201,8 @@ module opennpu_record_check #(
     wire indexed_dma = lane == 2'd2 && stage4_data[95:64] == 32'd17;
     wire dma_win     = lane == 2'd2 && stage4_data[95:64] == 32'd4 && flags[7];
     wire dma_op20    = lane == 2'd2 && stage4_data[95:64] == 32'd20;
-    wire dma_rows    = lane == 2'd2 && !indexed_dma && !dma_dpb1 && !dma_win && !dma_op20 && arg5 != 32'd0;
+    wire dma_op22    = (ENABLE_ASIC_EXT != 0) && (lane == 2'd2) && (stage4_data[95:64] == 32'd22);
+    wire dma_rows    = lane == 2'd2 && !indexed_dma && !dma_dpb1 && !dma_win && !dma_op20 && !dma_op22 && arg5 != 32'd0;
     wire [15:0] prior_active_rows = rows - arg8[15:0] - 16'd1;
     wire [19:0] a_step = pe ? (flags[10] ? {6'd0, arg3[13:0]} : {5'd0, arg3[13:0], 1'b0}) : is_rope ? arg9[19:0] : arg7[19:0];
     wire [19:0] c_step = pe ? arg7[19:0] : is_rope ? arg10[19:0] : is_softmax ? arg9[19:0] : arg8[19:0];
@@ -326,7 +331,31 @@ module opennpu_record_check #(
                      (arg5 != 32'd0) &&
                      (({1'b0, arg3} + {1'b0, arg4}) <= 33'(IMEM_DEPTH)) &&
                      (({1'b0, arg2} + op20_ddr_bytes) <= DDR_LIMIT);
-    wire dma_ok = dma_op20 ? dma_op20_ok : indexed_dma ? indexed_ok : dma_dpb1 ? dpb1_ok : dma_win ? dma_win_ok : dma_linear_ok;
+    wire [16:0] op22_src_rows    = {1'b0, arg5[31:16]} + {2'b0, arg5[31:17]};
+    wire [63:0] op22_src_end     = 64'(arg2)
+                                 + 64'(op22_src_rows - 17'd1) * 64'(arg7)
+                                 + 64'(({1'b0, arg5[15:0]} + 17'd15) & ~17'd15);
+    wire [63:0] op22_cal_bytes   = (flags[4:2] == 3'd3) ? 64'd2048 : (flags[14] ? 64'd128 : 64'd64);
+    wire [63:0] op22_cal_end     = 64'(arg8) + op22_cal_bytes;
+    wire [63:0] op22_oc_pitch    = ((64'(arg6[15:0]) << ((flags[13:11] == 3'd2) ? 3 : 2)) + 64'd31) & ~64'd31;
+    wire [63:0] op22_sram_end    = 64'(arg3) + (64'(flags[21:18]) * 64'(arg6[31:16]) * op22_oc_pitch);
+    wire [63:0] op22_nv12_exact  = (64'(flags[21:18]) * 64'(arg6[31:16]) * 64'(arg6[15:0]) * 64'd3) >> 1;
+    wire [63:0] op22_ddr_end     = 64'(arg4) + op22_nv12_exact;
+    wire        dma_op22_geom_ok = (arg5[15:0] >= 16'd2) && !arg5[0] && (arg5[31:16] >= 16'd2) && !arg5[16] &&
+                                   (arg6[15:0] >= 16'd2) && !arg6[0] && (arg6[31:16] >= 16'd2) && !arg6[16] &&
+                                   (arg7 >= {16'd0, arg5[15:0]}) &&
+                                   !(|(arg2[3:0] | arg3[3:0] | arg4[3:0] | arg7[3:0] | arg8[3:0])) &&
+                                   (flags[15] || (arg3 == 32'd0)) &&
+                                   (flags[16] || (arg4 == 32'd0)) &&
+                                   ((flags[4:2] != 3'd3) || (arg8 != 32'd0));
+    wire        dma_op22_ok      = dma_op22_geom_ok &&
+                                   (op22_src_end <= 64'(DDR_LIMIT)) &&
+                                   ((arg8 == 32'd0) || (op22_cal_end <= 64'(DDR_LIMIT))) &&
+                                   (!flags[15] || (op22_sram_end <= 64'(flags[1] ? X_BYTES : W_BYTES))) &&
+                                   (!flags[16] || ((op22_ddr_end <= 64'(DDR_LIMIT)) &&
+                                                   !((64'(arg4) < op22_src_end) && (64'(arg2) < op22_ddr_end)) &&
+                                                   ((arg8 == 32'd0) || !((64'(arg4) < op22_cal_end) && (64'(arg8) < op22_ddr_end)))));
+    wire dma_ok = dma_op22 ? dma_op22_ok : dma_op20 ? dma_op20_ok : indexed_dma ? indexed_ok : dma_dpb1 ? dpb1_ok : dma_win ? dma_win_ok : dma_linear_ok;
 
     wire [19:0] pack_row = {3'd0, columns, 1'b0};
     wire pack_ok = (!flags[3] || flags[2]) &&

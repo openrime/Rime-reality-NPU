@@ -1,9 +1,10 @@
 `timescale 1ns/1ps
 module opennpu_fetch #(
     parameter integer MAX_BURST_BEATS = 128,
-    parameter logic [32:0] DDR_LIMIT = 33'h080000000,
-    parameter integer STRIP_LEGACY = 1,
-    parameter integer IMEM_DEPTH      = 256
+    parameter logic [32:0] DDR_LIMIT  = 33'h080000000,
+    parameter integer STRIP_LEGACY    = 1,
+    parameter integer IMEM_DEPTH      = 256,
+    parameter integer ENABLE_ASIC_EXT = 0
 ) (
     input  wire         clk,
     input  wire         rst_n,
@@ -122,9 +123,10 @@ module opennpu_fetch #(
     end
 
     opennpu_record_check #(
-        .DDR_LIMIT(DDR_LIMIT),
-        .STRIP_LEGACY(STRIP_LEGACY),
-        .IMEM_DEPTH(IMEM_DEPTH)
+        .DDR_LIMIT       (DDR_LIMIT),
+        .STRIP_LEGACY    (STRIP_LEGACY),
+        .IMEM_DEPTH      (IMEM_DEPTH),
+        .ENABLE_ASIC_EXT (ENABLE_ASIC_EXT)
     ) record_check (
         .clk, .rst_n, .in_valid(dispatch_check), .in_ready(check_ready), .in_data(check_in_data),
         .out_valid(check_valid), .out_ready(record_ready && !fatal), .out_data(record_data),
