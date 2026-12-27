@@ -516,9 +516,19 @@ module opennpu_shell #(
     .wstrb_axi     (core_wr_wstrb),
     .awready       (core_wr_awready),
     .wready        (core_wr_wready),
-    .bvalid        (core_wr_bvalid),
-    .bresp         (core_wr_bresp),
-    .bid           (core_wr_bid)
+    .bvalid               (core_wr_bvalid),
+    .bresp                (core_wr_bresp),
+    .bid                  (core_wr_bid),
+    .ext_pano_cmd_valid   (),
+    .ext_pano_cmd_ready   (1'b0),
+    .ext_pano_cmd_payload (),
+    .ext_pano_done_valid  (1'b0),
+    .ext_pano_done_error  (1'b0),
+    .ext_pano_done_ready  (),
+    .ext_pano_wr_valid    (1'b0),
+    .ext_pano_wr_ready    (),
+    .ext_pano_wr_addr     (24'd0),
+    .ext_pano_wr_data     (256'd0)
   );
 
 `ifndef SYNTHESIS

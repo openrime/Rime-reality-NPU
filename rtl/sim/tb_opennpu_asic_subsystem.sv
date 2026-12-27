@@ -358,6 +358,7 @@ module tb_opennpu_asic_subsystem;
         .cmd_src_base_pa     (40'h00_0000_0100),
         .cmd_dst_ddr_pa      (40'h00_0000_0800),
         .cmd_calib_pa        (40'd0),
+        .cmd_addr_limit_pa   (41'h100_0000_0000),
         .cmd_dst_onchip_addr (24'd0),
         .cmd_imu_qw_q14      (16'sd16384),
         .cmd_imu_qx_q14      (16'sd0),
