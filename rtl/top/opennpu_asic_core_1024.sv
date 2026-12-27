@@ -137,14 +137,23 @@ module opennpu_asic_core_1024 #(
     wire [3:0]       c_awvalid, c_wvalid, c_wlast, c_bready;
     wire [511:0]     c_wdata;
     wire [63:0]      c_wstrb;
+    reg  [21:0]      c_aw_addr_q;
     reg  [3:0]       c_bvalid_q;
+    wire [1:0]       c_wsel       = c_wvalid[0] ? 2'd0 :
+                                    c_wvalid[1] ? 2'd1 :
+                                    c_wvalid[2] ? 2'd2 : 2'd3;
+    wire [3:0]       c_wready_vec = l2_req_ready ? (4'b0001 << c_wsel) : 4'b0000;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            c_bvalid_q <= 4'b0000;
+            c_aw_addr_q <= 22'd0;
+            c_bvalid_q  <= 4'b0000;
         end else begin
+            if (c_awvalid[0]) begin
+                c_aw_addr_q <= c_awaddr[21:0];
+            end
             for (integer bp = 0; bp < 4; bp = bp + 1) begin
-                if (c_wvalid[bp] && l2_req_ready && c_wlast[bp]) begin
+                if (c_wvalid[bp] && c_wready_vec[bp] && c_wlast[bp]) begin
                     c_bvalid_q[bp] <= 1'b1;
                 end else if (c_bvalid_q[bp] && c_bready[bp]) begin
                     c_bvalid_q[bp] <= 1'b0;
@@ -208,8 +217,8 @@ module opennpu_asic_core_1024 #(
         .bready               (c_bready),
         .wdata_axi            (c_wdata),
         .wstrb_axi            (c_wstrb),
-        .awready              ({4{l2_req_ready}}),
-        .wready               ({4{l2_req_ready}}),
+        .awready              (4'b1111),
+        .wready               (c_wready_vec),
         .bvalid               (c_bvalid_q),
         .bresp                (8'd0),
         .bid                  (16'd0),
@@ -344,11 +353,11 @@ module opennpu_asic_core_1024 #(
     assign cmdq_done_valid = cq_busy_q && !(|c_arvalid) && !(|c_wvalid);
     assign core_idle       = !cq_busy_q && !vpu32_busy && !(|c_arvalid) && !(|c_wvalid);
 
-    assign l2_req_valid    = c_arvalid[4] | c_wvalid[0] | k16k_valid;
-    assign l2_req_we       = c_wvalid[0] | k16k_valid;
+    assign l2_req_valid    = c_arvalid[4] | (|c_wvalid) | k16k_valid;
+    assign l2_req_we       = (|c_wvalid) | k16k_valid;
     assign l2_req_tp2_add  = k16k_valid;
     assign l2_req_tp2_fp32 = k16k_valid;
-    assign l2_req_addr     = c_wvalid[0] ? c_awaddr[21:0] : c_araddr[4*32 +: 22];
+    assign l2_req_addr     = (|c_wvalid) ? (c_awvalid[0] ? c_awaddr[21:0] : c_aw_addr_q) : c_araddr[4*32 +: 22];
     assign l2_req_wdata    = k16k_valid  ? k16k_data[DATA_W-1:0] : c_wdata[DATA_W-1:0];
     assign l2_req_wstrb    = c_wvalid[0] ? c_wstrb[DATA_W/8-1:0] : {(DATA_W/8){1'b1}};
 endmodule
