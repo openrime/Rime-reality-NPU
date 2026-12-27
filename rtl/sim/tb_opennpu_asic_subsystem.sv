@@ -21,11 +21,16 @@
 // =============================================================================
 module tb_opennpu_asic_subsystem;
     reg clk;
+    reg main_clk_en;
     reg async_rst_n;
 
     initial begin
-        clk = 1'b0;
-        forever #0.5 clk = ~clk;
+        clk         = 1'b0;
+        main_clk_en = 1'b1;
+        forever begin
+            if (!main_clk_en) @(posedge main_clk_en);
+            #0.5 clk = ~clk;
+        end
     end
 
     wire         core1_pwr_on, core1_iso_en;
@@ -51,7 +56,7 @@ module tb_opennpu_asic_subsystem;
     wire [1:0]   s_bresp, s_rresp;
     wire [31:0]  s_rdata;
     reg  [11:0]  s_awaddr, s_araddr;
-    reg          s_awvalid, s_wvalid, s_arvalid;
+    reg          s_awvalid, s_wvalid, s_bready, s_arvalid, s_rready;
     reg  [31:0]  s_wdata;
     reg  [3:0]   s_wstrb;
 
@@ -186,7 +191,7 @@ module tb_opennpu_asic_subsystem;
         .s_axi_wready         (s_wready),
         .s_axi_bresp          (s_bresp),
         .s_axi_bvalid         (s_bvalid),
-        .s_axi_bready         (1'b1),
+        .s_axi_bready         (s_bready),
         .s_axi_araddr         (s_araddr),
         .s_axi_arprot         (3'd0),
         .s_axi_arvalid        (s_arvalid),
@@ -194,7 +199,7 @@ module tb_opennpu_asic_subsystem;
         .s_axi_rdata          (s_rdata),
         .s_axi_rresp          (s_rresp),
         .s_axi_rvalid         (s_rvalid),
-        .s_axi_rready         (1'b1),
+        .s_axi_rready         (s_rready),
         .cmdq_push_valid      (cmdq_push_v),
         .cmdq_push_ready      (cmdq_push_r),
         .cmdq_push_desc       (cmdq_desc),
@@ -268,7 +273,8 @@ module tb_opennpu_asic_subsystem;
     // -------------------------------------------------------------------------
     reg          p128_clk;
     reg          p128_cmd_v;
-    reg          p128_wr_ddr_en;
+    reg  [2:0]   p128_tgt_model, p128_lens_model;
+    reg          p128_wr_onchip_en, p128_wr_ddr_en, p128_ext_en;
     reg  [15:0]  p128_dst_h, p128_dst_w;
     wire         p128_cmd_r, p128_done_v, p128_fault;
     wire [31:0]  p128_crc, p128_hits;
@@ -340,13 +346,13 @@ module tb_opennpu_asic_subsystem;
         .dft_scan_en         (1'b0),
         .cmd_valid           (p128_cmd_v),
         .cmd_ready           (p128_cmd_r),
-        .cmd_target_model    (3'd0),
-        .cmd_lens_model      (3'd0),
+        .cmd_target_model    (p128_tgt_model),
+        .cmd_lens_model      (p128_lens_model),
         .cmd_src_fmt         (3'd0),
         .cmd_dst_fmt         (3'd0),
         .cmd_dual_eye        (1'b0),
         .cmd_wrap_x          (1'b1),
-        .cmd_write_onchip    (!p128_wr_ddr_en),
+        .cmd_write_onchip    (p128_wr_onchip_en),
         .cmd_write_ddr       (p128_wr_ddr_en),
         .cmd_num_views       (4'd1),
         .cmd_src_h           (16'd4),
@@ -365,7 +371,7 @@ module tb_opennpu_asic_subsystem;
         .cmd_imu_qy_q14      (16'sd0),
         .cmd_imu_qz_q14      (16'sd0),
         .cmd_sphere_dist_q14 (16'sd8192),
-        .ext_lens_en         (1'b0),
+        .ext_lens_en         (p128_ext_en),
         .ext_ray_x_q14       (p128_rx),
         .ext_ray_y_q14       (p128_ry),
         .ext_ray_z_q14       (p128_rz),
@@ -449,59 +455,67 @@ module tb_opennpu_asic_subsystem;
 
     task automatic axil_write32(input [11:0] addr, input [31:0] val);
         integer t_w;
-        reg aw_ok, w_ok;
         begin
-            @(posedge clk);
-            s_awaddr  <= addr;
-            s_awvalid <= 1'b1;
-            s_wdata   <= val;
-            s_wstrb   <= 4'hF;
-            s_wvalid  <= 1'b1;
-            aw_ok = 1'b0;
-            w_ok  = 1'b0;
-            t_w   = 0;
-            while ((!aw_ok || !w_ok) && (t_w < 200)) begin
+            @(negedge clk);
+            s_awaddr  = addr;
+            s_wdata   = val;
+            s_wstrb   = 4'hF;
+            s_awvalid = 1'b1;
+            s_wvalid  = 1'b1;
+            s_bready  = 1'b0;
+            t_w = 0;
+            do begin
                 @(posedge clk);
-                if (s_awvalid && s_awready) begin s_awvalid <= 1'b0; aw_ok = 1'b1; end
-                if (s_wvalid  && s_wready)  begin s_wvalid  <= 1'b0; w_ok  = 1'b1; end
                 t_w = t_w + 1;
-            end
+            end while ((!s_awready || !s_wready) && (t_w < 200));
+            @(negedge clk);
+            s_awvalid = 1'b0;
+            s_wvalid  = 1'b0;
             t_w = 0;
             while (!s_bvalid && (t_w < 200)) begin
                 @(posedge clk);
                 t_w = t_w + 1;
             end
+            @(negedge clk);
             if (!s_bvalid || (s_bresp !== 2'b00)) begin
                 $fatal(1, "[FAIL] AXI-Lite write 0x%03x=0x%08x failed (bvalid=%b bresp=%b)!",
                        addr, val, s_bvalid, s_bresp);
             end
+            s_bready = 1'b1;
             @(posedge clk);
+            @(negedge clk);
+            s_bready = 1'b0;
         end
     endtask
 
     task automatic axil_read32(input [11:0] addr, output [31:0] val);
         integer t_r;
         begin
-            @(posedge clk);
-            s_araddr  <= addr;
-            s_arvalid <= 1'b1;
+            @(negedge clk);
+            s_araddr  = addr;
+            s_arvalid = 1'b1;
+            s_rready  = 1'b0;
             t_r = 0;
-            while (!(s_arvalid && s_arready) && (t_r < 200)) begin
+            do begin
                 @(posedge clk);
                 t_r = t_r + 1;
-            end
-            @(posedge clk);
-            s_arvalid <= 1'b0;
+            end while (!s_arready && (t_r < 200));
+            @(negedge clk);
+            s_arvalid = 1'b0;
             t_r = 0;
             while (!s_rvalid && (t_r < 200)) begin
                 @(posedge clk);
                 t_r = t_r + 1;
             end
+            @(negedge clk);
             if (!s_rvalid || (s_rresp !== 2'b00)) begin
                 $fatal(1, "[FAIL] AXI-Lite read 0x%03x failed!", addr);
             end
-            val = s_rdata;
+            val      = s_rdata;
+            s_rready = 1'b1;
             @(posedge clk);
+            @(negedge clk);
+            s_rready = 1'b0;
         end
     endtask
 
@@ -520,12 +534,18 @@ module tb_opennpu_asic_subsystem;
         s_wdata             = 32'd0;
         s_wstrb             = 4'hF;
         s_wvalid            = 1'b0;
+        s_bready            = 1'b0;
         s_araddr            = 12'h014;
         s_arvalid           = 1'b0;
+        s_rready            = 1'b0;
         inject_bresp_slverr = 1'b0;
         p128_clk            = 1'b0;
         p128_cmd_v          = 1'b0;
+        p128_tgt_model      = 3'd0;
+        p128_lens_model     = 3'd0;
+        p128_wr_onchip_en   = 1'b0;
         p128_wr_ddr_en      = 1'b1;
+        p128_ext_en         = 1'b0;
         p128_dst_h          = 16'd2;
         p128_dst_w          = 16'd18;
 
@@ -910,7 +930,14 @@ module tb_opennpu_asic_subsystem;
 
         // =====================================================================
         // Test 7: 128-Bit AXI (`AXI_DATA_W = 128`, `asic_1x256`) `18x2` NV12 Check
+        //         + Full `65534x2` & `2x65534` Max-Dimension Tile Boundary Walk
         // =====================================================================
+        // Pause `clk` on the 2x1024-MAC subsystem during standalone `p128_clk` checks
+        // so Verilator only evaluates `u_pano_axi128_dut` (<2s instead of ticking 2048 MACs!).
+        @(negedge clk);
+        main_clk_en = 1'b0;
+        #1;
+
         // Source 36x4 NV12 at 0x100: monotonic luma ramp across both 16B halves of 32B cache line + neutral UV=128
         for (r_i = 0; r_i < 4; r_i = r_i + 1) begin
             for (c_i = 0; c_i < 36; c_i = c_i + 1) begin
@@ -919,9 +946,13 @@ module tb_opennpu_asic_subsystem;
         end
         for (idx = 0; idx < 72; idx = idx + 1) sim_ddr128_stim[12'h100 + 12'(144 + idx)] = 8'd128;
         for (idx = 0; idx < 80; idx = idx + 1) sim_ddr128_stim[12'h800 + 12'(idx)] = 8'h5A;
-        p128_wr_ddr_en = 1'b1;
-        p128_dst_h     = 16'd2;
-        p128_dst_w     = 16'd18;
+        p128_tgt_model    = 3'd0;
+        p128_lens_model   = 3'd0;
+        p128_ext_en       = 1'b0;
+        p128_wr_onchip_en = 1'b0;
+        p128_wr_ddr_en    = 1'b1;
+        p128_dst_h        = 16'd2;
+        p128_dst_w        = 16'd18;
         #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
         p128_cmd_v = 1'b1;
         while (!p128_cmd_r) begin
@@ -955,44 +986,67 @@ module tb_opennpu_asic_subsystem;
                    read_sim_ddr128(12'h800 + 12'd1), read_sim_ddr128(12'h800 + 12'd16));
         end
 
-        // 7b & 7c: Maximum-dimension `65534x2` and `2x65534` macro-tile boundary termination (no 16-bit wrap!)
-        p128_wr_ddr_en = 1'b0;
-        p128_dst_w     = 16'd65534;
-        p128_dst_h     = 16'd2;
-        p128_cmd_v     = 1'b1;
+        // 7b & 7c: Full `65534x2` and `2x65534` macro-tile boundary termination (no 16-bit wrap!)
+        // Use fast external-lens out-of-FOV mode (`tgt=1, lens=2, ext_en=1, ext_uv_valid=0`, 5 cyc/px)
+        // so all 262,136 pixels walk `0..65533` through `PP_NEXT_PIXEL` in ~1.3M cycles (<2s)!
+        p128_tgt_model    = 3'd1;
+        p128_lens_model   = 3'd2;
+        p128_ext_en       = 1'b1;
+        p128_wr_onchip_en = 1'b0;
+        p128_wr_ddr_en    = 1'b0;
+        p128_dst_w        = 16'd65534;
+        p128_dst_h        = 16'd2;
+        while (!p128_cmd_r) begin
+            #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
+        end
+        p128_cmd_v = 1'b1;
         #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
-        p128_cmd_v     = 1'b0;
+        p128_cmd_v = 1'b0;
         begin : wait_p128_max_w
             integer w_mw;
-            w_mw = 0;
-            while (!p128_done_v && (w_mw < 12000000)) begin
+            reg     saw_last_col;
+            w_mw         = 0;
+            saw_last_col = 1'b0;
+            while (!p128_done_v && (w_mw < 2000000)) begin
+                if (u_pano_axi128_dut.cur_dst_x == 16'd65533) saw_last_col = 1'b1;
                 #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
                 w_mw = w_mw + 1;
             end
-            if (!p128_done_v || p128_fault) begin
-                $fatal(1, "[FAIL] Test 7b: 65534x2 max-width tile walker wrapped or timed out!");
+            if (!p128_done_v || p128_fault || !saw_last_col) begin
+                $fatal(1, "[FAIL] Test 7b: 65534x2 max-width tile walker wrapped or timed out (done=%b fault=%b last=%b)!",
+                       p128_done_v, p128_fault, saw_last_col);
             end
         end
         #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
 
         p128_dst_w = 16'd2;
         p128_dst_h = 16'd65534;
+        while (!p128_cmd_r) begin
+            #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
+        end
         p128_cmd_v = 1'b1;
         #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
         p128_cmd_v = 1'b0;
         begin : wait_p128_max_h
             integer w_mh;
-            w_mh = 0;
-            while (!p128_done_v && (w_mh < 12000000)) begin
+            reg     saw_last_row;
+            w_mh         = 0;
+            saw_last_row = 1'b0;
+            while (!p128_done_v && (w_mh < 2000000)) begin
+                if (u_pano_axi128_dut.cur_dst_y == 16'd65533) saw_last_row = 1'b1;
                 #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
                 w_mh = w_mh + 1;
             end
-            if (!p128_done_v || p128_fault) begin
-                $fatal(1, "[FAIL] Test 7c: 2x65534 max-height tile walker wrapped or timed out!");
+            if (!p128_done_v || p128_fault || !saw_last_row) begin
+                $fatal(1, "[FAIL] Test 7c: 2x65534 max-height tile walker wrapped or timed out (done=%b fault=%b last=%b)!",
+                       p128_done_v, p128_fault, saw_last_row);
             end
         end
         #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
+        main_clk_en = 1'b1;
+        repeat (4) @(posedge clk);
         $display("[PASS] Test 7: 128-Bit AXI 18x2 NV12 + Max-Dimension 65534x2 & 2x65534 Termination OK");
+        $fflush();
 
         // =====================================================================
         // Test 8: Direct 64-Byte `OP22 -> X0 -> OP5` Wire-ABI Core Program via `s_axi_*`
@@ -1043,7 +1097,8 @@ module tb_opennpu_asic_subsystem;
 
             poll_c0 = 0;
             mmio_st = 32'd0;
-            while (!mmio_st[1] && !mmio_st[2] && (poll_c0 < 25000)) begin
+            while (!mmio_st[1] && !mmio_st[2] && (poll_c0 < 4000)) begin
+                repeat (16) @(posedge clk);
                 axil_read32(12'h004, mmio_st);
                 poll_c0 = poll_c0 + 1;
             end
@@ -1085,7 +1140,8 @@ module tb_opennpu_asic_subsystem;
             axil_write32(12'h000, 32'd1);
             poll_c0 = 0;
             mmio_st = 32'd0;
-            while (!mmio_st[1] && !mmio_st[2] && (poll_c0 < 20000)) begin
+            while (!mmio_st[1] && !mmio_st[2] && (poll_c0 < 4000)) begin
+                repeat (16) @(posedge clk);
                 axil_read32(12'h004, mmio_st);
                 poll_c0 = poll_c0 + 1;
             end
@@ -1096,6 +1152,7 @@ module tb_opennpu_asic_subsystem;
             axil_write32(12'h000, 32'd2);
         end
         $display("[PASS] Test 8: Wire-ABI OP22->X0->OP5 Scratchpad Handoff, xi=0.0 Dewarp & Dynamic cal_src_off Guard OK");
+        $fflush();
 
         // =====================================================================
         // Test 9: 2D Vertical `[3,1]/4` Chroma Phase Alignment + 16B-Unaligned

@@ -137,6 +137,21 @@ module opennpu_asic_core_1024 #(
     wire [3:0]       c_awvalid, c_wvalid, c_wlast, c_bready;
     wire [511:0]     c_wdata;
     wire [63:0]      c_wstrb;
+    reg  [3:0]       c_bvalid_q;
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            c_bvalid_q <= 4'b0000;
+        end else begin
+            for (integer bp = 0; bp < 4; bp = bp + 1) begin
+                if (c_wvalid[bp] && l2_req_ready && c_wlast[bp]) begin
+                    c_bvalid_q[bp] <= 1'b1;
+                end else if (c_bvalid_q[bp] && c_bready[bp]) begin
+                    c_bvalid_q[bp] <= 1'b0;
+                end
+            end
+        end
+    end
 
     assign core_fetch_arvalid = c_arvalid[3:0];
     assign core_fetch_araddr  = c_araddr[127:0];
@@ -195,7 +210,7 @@ module opennpu_asic_core_1024 #(
         .wstrb_axi            (c_wstrb),
         .awready              ({4{l2_req_ready}}),
         .wready               ({4{l2_req_ready}}),
-        .bvalid               ({4{1'b1}}),
+        .bvalid               (c_bvalid_q),
         .bresp                (8'd0),
         .bid                  (16'd0),
         .ext_pano_cmd_valid   (core_pano_cmd_valid),
