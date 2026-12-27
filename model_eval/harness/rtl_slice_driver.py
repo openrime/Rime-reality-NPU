@@ -142,7 +142,7 @@ def build_and_verify_wire_abi_slice(
         # Standalone 1-record OP22 Post-Silicon Bring-Up / Display Engine NV12 DDR Writeback
         dst_h = max(16, spec.in_h & ~1)
         dst_w = max(16, spec.in_w & ~3)
-        out_bytes = (((dst_h * dst_w * 3) // 2) + 15) & ~15
+        out_bytes = (dst_h * dst_w * 3) // 2
         p0 = encode_op22_dma_pano_project(
             dst_group="W0",
             src_nv12_base_byte=src_off,

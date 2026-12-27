@@ -48,6 +48,26 @@ module opennpu_axi4_unified_dma #(
     input  wire [PA_W-1:0]       dma_cmd_pano_calib_pa,
     input  wire [15:0]           dma_cmd_pano_dist_q14,
     input  wire [63:0]           dma_cmd_imu_quat_q14,
+    // Core 0 Wire-ABI Instruction Fetch & 64-Byte `OP22` Forwarding Interface
+    input  wire [3:0]            core0_fetch_arvalid = 4'b0000,
+    output wire [3:0]            core0_fetch_arready,
+    input  wire [127:0]          core0_fetch_araddr  = 128'd0,
+    input  wire [31:0]           core0_fetch_arlen   = 32'd0,
+    output wire [3:0]            core0_fetch_rvalid,
+    input  wire [3:0]            core0_fetch_rready  = 4'b0000,
+    output wire [511:0]          core0_fetch_rdata,
+    output wire [3:0]            core0_fetch_rlast,
+    output wire [7:0]            core0_fetch_rresp,
+    input  wire                  core0_pano_cmd_valid   = 1'b0,
+    output wire                  core0_pano_cmd_ready,
+    input  wire [447:0]          core0_pano_cmd_payload = 448'd0,
+    output wire                  core0_pano_done_valid,
+    output wire                  core0_pano_done_error,
+    input  wire                  core0_pano_done_ready  = 1'b1,
+    output wire                  core0_pano_wr_valid,
+    input  wire                  core0_pano_wr_ready    = 1'b1,
+    output wire [23:0]           core0_pano_wr_addr,
+    output wire [255:0]          core0_pano_wr_data,
     output wire                  dma_done_valid,
     input  wire                  dma_done_ready,
     output wire                  dma_done_err,
@@ -119,21 +139,61 @@ module opennpu_axi4_unified_dma #(
     assign m_axi_arid        = active_is_ple ? {{(AXI_ID_W-1){1'b0}}, 1'b1} : {AXI_ID_W{1'b0}};
     assign ple_prefetch_busy = active_is_ple;
 
-    typedef enum logic [2:0] {
-        UD_IDLE    = 3'd0,
-        UD_RD_ADDR = 3'd1,
-        UD_RD_DATA = 3'd2,
-        UD_WR_ADDR = 3'd3,
-        UD_WR_DATA = 3'd4,
-        UD_GS_RUN   = 3'd5,
-        UD_DONE     = 3'd6,
-        UD_PANO_RUN = 3'd7
+    typedef enum logic [3:0] {
+        UD_IDLE       = 4'd0,
+        UD_RD_ADDR    = 4'd1,
+        UD_RD_DATA    = 4'd2,
+        UD_WR_ADDR    = 4'd3,
+        UD_WR_DATA    = 4'd4,
+        UD_GS_RUN     = 4'd5,
+        UD_DONE       = 4'd6,
+        UD_PANO_RUN   = 4'd7,
+        UD_CORE_FETCH = 4'd8
     } ud_state_e;
 
     ud_state_e state;
     reg [1:0]  cur_route;
     reg [23:0] cur_onchip;
     reg [31:0] beats_rem;
+    reg        active_from_core0;
+    reg [1:0]  cf_port_q;
+    reg [31:0] cf_addr_q;
+    reg [7:0]  cf_rem_q;
+    reg        cf_rsp_v_q;
+    reg [127:0] cf_data128_q;
+    reg [1:0]  cf_rresp_q;
+
+    wire [1:0] cf_sel_port = core0_fetch_arvalid[0] ? 2'd0 :
+                             core0_fetch_arvalid[1] ? 2'd1 :
+                             core0_fetch_arvalid[2] ? 2'd2 : 2'd3;
+    wire       cf_can_take = (state == UD_IDLE) && !dma_cmd_valid && !core0_pano_cmd_valid && (|core0_fetch_arvalid);
+    assign core0_fetch_arready = cf_can_take ? (4'b0001 << cf_sel_port) : 4'b0000;
+    assign core0_fetch_rvalid  = ((state == UD_CORE_FETCH) && cf_rsp_v_q) ? (4'b0001 << cf_port_q) : 4'b0000;
+    assign core0_fetch_rlast   = ((state == UD_CORE_FETCH) && cf_rsp_v_q && (cf_rem_q == 8'd0)) ? (4'b0001 << cf_port_q) : 4'b0000;
+    assign core0_fetch_rdata   = {4{cf_data128_q}};
+    assign core0_fetch_rresp   = {4{cf_rresp_q}};
+
+    // Unpack 64-Byte Wire-ABI `OP22` Payload (`core0_pano_cmd_payload[447:0]`)
+    wire        launch_c0_pano = !dma_cmd_valid && core0_pano_cmd_valid;
+    wire [31:0] c0_p_flags     = core0_pano_cmd_payload[32*1 +: 32];
+    wire [31:0] c0_p_src_base  = core0_pano_cmd_payload[32*2 +: 32];
+    wire [31:0] c0_p_dst_sram  = core0_pano_cmd_payload[32*3 +: 32];
+    wire [31:0] c0_p_dst_ddr   = core0_pano_cmd_payload[32*4 +: 32];
+    wire [31:0] c0_p_src_hw    = core0_pano_cmd_payload[32*5 +: 32];
+    wire [31:0] c0_p_dst_hw    = core0_pano_cmd_payload[32*6 +: 32];
+    wire [31:0] c0_p_pitch     = core0_pano_cmd_payload[32*7 +: 32];
+    wire [31:0] c0_p_calib     = core0_pano_cmd_payload[32*8 +: 32];
+    wire [31:0] c0_p_imu_lo    = core0_pano_cmd_payload[32*9 +: 32];
+    wire [31:0] c0_p_imu_hi    = core0_pano_cmd_payload[32*10 +: 32];
+    wire [31:0] c0_p_dist_w    = core0_pano_cmd_payload[32*11 +: 32];
+    wire [15:0] eff_pano_cfg   = launch_c0_pano ? c0_p_flags[17:2] : dma_cmd_pano_cfg;
+    wire [15:0] eff_pano_dist  = launch_c0_pano
+                               ? (c0_p_dist_w[16] ? c0_p_dist_w[15:0] : 16'd8192)
+                               : dma_cmd_pano_dist_q14;
+    wire [63:0] eff_pano_quat  = launch_c0_pano ? {c0_p_imu_hi, c0_p_imu_lo} : dma_cmd_imu_quat_q14;
+    wire        unused_c0_pano_bits = ^{core0_pano_cmd_payload[31:0], c0_p_flags[31:23], c0_p_flags[1:0],
+                                        c0_p_dst_sram[31:24], c0_p_pitch[31:20], c0_p_dist_w[31:17],
+                                        core0_pano_cmd_payload[447:384]};
 
     // Embedded 2D GridSample + 3x3 Unfold Engine (reads feature/grid from L2, writes L1 via XBAR!)
     wire        gs_ready, gs_done;
@@ -198,7 +258,13 @@ module opennpu_axi4_unified_dma #(
 
     wire pp_ddr_rd_ready = (state == UD_PANO_RUN) && !pano_rd_inflight && !m_axi_arvalid;
     wire pp_ddr_wr_ready = (state == UD_PANO_RUN) && pano_aw_done && pano_w_done && pano_b_done;
-    wire pp_onchip_ready = (cur_route == 2'd3) ? l2_dma_ready : xbar_fill_ready;
+    wire pp_onchip_ready = active_from_core0
+                         ? core0_pano_wr_ready
+                         : ((cur_route == 2'd3) ? l2_dma_ready : xbar_fill_ready);
+
+    assign core0_pano_wr_valid = (state == UD_PANO_RUN) && active_from_core0 && pp_onchip_wr_v;
+    assign core0_pano_wr_addr  = pp_onchip_wr_addr;
+    assign core0_pano_wr_data  = pp_onchip_wr_data;
 
     opennpu_pano_proj_2d #(
         .PA_W       (PA_W),
@@ -207,34 +273,38 @@ module opennpu_axi4_unified_dma #(
         .clk                 (clk),
         .rst_n               (rst_n),
         .dft_scan_en         (dft_scan_en),
-        .cmd_valid           (dma_cmd_valid && is_pano_proj && (state == UD_IDLE)),
+        .cmd_valid           (((dma_cmd_valid && is_pano_proj) || launch_c0_pano) && (state == UD_IDLE)),
         .cmd_ready           (pp_ready),
-        .cmd_target_model    (dma_cmd_pano_cfg[2:0]),
-        .cmd_lens_model      (dma_cmd_pano_cfg[5:3]),
-        .cmd_src_fmt         (dma_cmd_pano_cfg[8:6]),
-        .cmd_dst_fmt         (dma_cmd_pano_cfg[11:9]),
-        .cmd_dual_eye        (dma_cmd_pano_cfg[12]),
-        .cmd_write_onchip    (dma_cmd_pano_cfg[13]),
-        .cmd_write_ddr       (dma_cmd_pano_cfg[14]),
-        .cmd_wrap_x          (dma_cmd_pano_cfg[15]),
-        .cmd_num_views       (dma_cmd_pano_views),
-        .cmd_src_h           (dma_cmd_pano_src_h),
-        .cmd_src_w           (dma_cmd_pano_src_w),
-        .cmd_src_pitch       ((dma_cmd_pano_src_pitch != 20'd0)
-                              ? dma_cmd_pano_src_pitch
-                              : ((dma_cmd_pano_src_w != 16'd0) ? {4'd0, dma_cmd_pano_src_w} : dma_cmd_row_pitch)),
-        .cmd_dst_h           ((dma_cmd_byte_len[31:16] != 16'd0) ? dma_cmd_byte_len[31:16] : 16'd8),
-        .cmd_dst_w           ((dma_cmd_byte_len[15:0]  != 16'd0) ? dma_cmd_byte_len[15:0]  : 16'd16),
-        .cmd_dst_pitch       (dma_cmd_pano_dst_pitch),
-        .cmd_src_base_pa     (dma_cmd_ddr_addr),
-        .cmd_dst_ddr_pa      (dma_cmd_dst_ddr_pa),
-        .cmd_calib_pa        (dma_cmd_pano_calib_pa),
-        .cmd_dst_onchip_addr (dma_cmd_onchip_addr),
-        .cmd_imu_qw_q14      ($signed(dma_cmd_imu_quat_q14[15:0])),
-        .cmd_imu_qx_q14      ($signed(dma_cmd_imu_quat_q14[31:16])),
-        .cmd_imu_qy_q14      ($signed(dma_cmd_imu_quat_q14[47:32])),
-        .cmd_imu_qz_q14      ($signed(dma_cmd_imu_quat_q14[63:48])),
-        .cmd_sphere_dist_q14 ((dma_cmd_pano_dist_q14 != 16'd0) ? $signed(dma_cmd_pano_dist_q14) : 16'sd8192),
+        .cmd_target_model    (eff_pano_cfg[2:0]),
+        .cmd_lens_model      (eff_pano_cfg[5:3]),
+        .cmd_src_fmt         (eff_pano_cfg[8:6]),
+        .cmd_dst_fmt         (eff_pano_cfg[11:9]),
+        .cmd_dual_eye        (eff_pano_cfg[12]),
+        .cmd_write_onchip    (eff_pano_cfg[13]),
+        .cmd_write_ddr       (eff_pano_cfg[14]),
+        .cmd_wrap_x          (eff_pano_cfg[15]),
+        .cmd_num_views       (launch_c0_pano ? c0_p_flags[21:18] : dma_cmd_pano_views),
+        .cmd_src_h           (launch_c0_pano ? c0_p_src_hw[31:16] : dma_cmd_pano_src_h),
+        .cmd_src_w           (launch_c0_pano ? c0_p_src_hw[15:0]  : dma_cmd_pano_src_w),
+        .cmd_src_pitch       (launch_c0_pano ? c0_p_pitch[19:0]
+                              : ((dma_cmd_pano_src_pitch != 20'd0)
+                                 ? dma_cmd_pano_src_pitch
+                                 : ((dma_cmd_pano_src_w != 16'd0) ? {4'd0, dma_cmd_pano_src_w} : dma_cmd_row_pitch))),
+        .cmd_dst_h           (launch_c0_pano ? c0_p_dst_hw[31:16]
+                              : ((dma_cmd_byte_len[31:16] != 16'd0) ? dma_cmd_byte_len[31:16] : 16'd8)),
+        .cmd_dst_w           (launch_c0_pano ? c0_p_dst_hw[15:0]
+                              : ((dma_cmd_byte_len[15:0]  != 16'd0) ? dma_cmd_byte_len[15:0]  : 16'd16)),
+        .cmd_dst_pitch       (launch_c0_pano ? 20'd0 : dma_cmd_pano_dst_pitch),
+        .cmd_src_base_pa     (launch_c0_pano ? {{(PA_W-32){1'b0}}, c0_p_src_base} : dma_cmd_ddr_addr),
+        .cmd_dst_ddr_pa      (launch_c0_pano ? {{(PA_W-32){1'b0}}, c0_p_dst_ddr}  : dma_cmd_dst_ddr_pa),
+        .cmd_calib_pa        (launch_c0_pano ? {{(PA_W-32){1'b0}}, c0_p_calib}    : dma_cmd_pano_calib_pa),
+        .cmd_addr_limit_pa   (launch_c0_pano ? {{(PA_W+1-32){1'b0}}, 32'h8000_0000} : {1'b1, {PA_W{1'b0}}}),
+        .cmd_dst_onchip_addr (launch_c0_pano ? c0_p_dst_sram[23:0] : dma_cmd_onchip_addr),
+        .cmd_imu_qw_q14      ($signed(eff_pano_quat[15:0])),
+        .cmd_imu_qx_q14      ($signed(eff_pano_quat[31:16])),
+        .cmd_imu_qy_q14      ($signed(eff_pano_quat[47:32])),
+        .cmd_imu_qz_q14      ($signed(eff_pano_quat[63:48])),
+        .cmd_sphere_dist_q14 ($signed(eff_pano_dist)),
         .ext_lens_en         (1'b0),
         .ext_ray_x_q14       (unused_pp_rx),
         .ext_ray_y_q14       (unused_pp_ry),
@@ -243,7 +313,7 @@ module opennpu_axi4_unified_dma #(
         .ext_v_q16_8         (24'sd0),
         .ext_uv_valid        (1'b0),
         .done_valid          (pp_done),
-        .done_ready          (dma_done_ready && (wr_b_outstanding == 8'd0)),
+        .done_ready          ((active_from_core0 ? core0_pano_done_ready : dma_done_ready) && (wr_b_outstanding == 8'd0)),
         .out_crc32_sig       (pano_crc32_sig),
         .tile_cache_hits     (unused_pp_hits),
         .ext_model_fault     (pp_ext_fault),
@@ -268,15 +338,19 @@ module opennpu_axi4_unified_dma #(
         .repair_fuse_cfg     (repair_fuse_cfg)
     );
 
-    wire unused_dma_sub_ready = &{1'b0, gs_ready, pp_ready};
+    wire unused_dma_sub_ready = &{1'b0, gs_ready, pp_ready, unused_c0_pano_bits};
 
-    assign dma_cmd_ready  = (state == UD_IDLE);
-    assign m_axi_rready   = (state == UD_PANO_RUN)
-                          || ((state == UD_RD_DATA) && ((cur_route == 2'd3) ? l2_dma_ready : xbar_fill_ready));
-    assign dma_done_valid = ((state == UD_DONE) && (wr_b_outstanding == 8'd0))
-                          || ((state == UD_GS_RUN) && gs_done)
-                          || ((state == UD_PANO_RUN) && pp_done && (wr_b_outstanding == 8'd0));
-    assign dma_done_err   = dma_err_q || ((state == UD_PANO_RUN) && pp_ext_fault);
+    assign dma_cmd_ready         = (state == UD_IDLE);
+    assign core0_pano_cmd_ready  = (state == UD_IDLE) && !dma_cmd_valid;
+    assign m_axi_rready          = (state == UD_PANO_RUN)
+                                 || ((state == UD_CORE_FETCH) && !cf_rsp_v_q)
+                                 || ((state == UD_RD_DATA) && ((cur_route == 2'd3) ? l2_dma_ready : xbar_fill_ready));
+    assign dma_done_valid        = ((state == UD_DONE) && (wr_b_outstanding == 8'd0))
+                                 || ((state == UD_GS_RUN) && gs_done)
+                                 || ((state == UD_PANO_RUN) && !active_from_core0 && pp_done && (wr_b_outstanding == 8'd0));
+    assign dma_done_err          = dma_err_q || ((state == UD_PANO_RUN) && !active_from_core0 && pp_ext_fault);
+    assign core0_pano_done_valid = (state == UD_PANO_RUN) && active_from_core0 && pp_done && (wr_b_outstanding == 8'd0);
+    assign core0_pano_done_error = dma_err_q || pp_ext_fault;
 
     wire [31:0] total_beats = (dma_cmd_byte_len + AXI_STRB_W - 1) / AXI_STRB_W;
     wire [7:0]  cur_burst_len = (beats_rem > 32'd64) ? 8'd63 : 8'(beats_rem - 32'd1);
@@ -314,6 +388,13 @@ module opennpu_axi4_unified_dma #(
             pano_wr_active    <= 1'b0;
             wr_b_outstanding  <= 8'd0;
             dma_err_q         <= 1'b0;
+            active_from_core0 <= 1'b0;
+            cf_port_q         <= 2'd0;
+            cf_addr_q         <= 32'd0;
+            cf_rem_q          <= 8'd0;
+            cf_rsp_v_q        <= 1'b0;
+            cf_data128_q      <= 128'd0;
+            cf_rresp_q        <= 2'b00;
         end else begin
             // Default single-cycle pulse deassertions on handshake
             if (xbar_fill_valid && xbar_fill_ready) xbar_fill_valid <= 1'b0;
@@ -336,9 +417,10 @@ module opennpu_axi4_unified_dma #(
                 UD_IDLE: begin
                     active_is_ple <= 1'b0;
                     if (dma_cmd_valid) begin
-                        cur_route  <= dma_cmd_xbar_route;
-                        cur_onchip <= dma_cmd_onchip_addr;
-                        dma_err_q  <= 1'b0;
+                        active_from_core0 <= 1'b0;
+                        cur_route         <= dma_cmd_xbar_route;
+                        cur_onchip        <= dma_cmd_onchip_addr;
+                        dma_err_q         <= 1'b0;
                         if (is_gridsample) begin
                             state <= UD_GS_RUN;
                         end else if (is_pano_proj) begin
@@ -360,6 +442,58 @@ module opennpu_axi4_unified_dma #(
                             beats_rem     <= total_beats;
                             m_axi_araddr  <= dma_cmd_ddr_addr;
                             state         <= UD_RD_ADDR;
+                        end
+                    end else if (core0_pano_cmd_valid) begin
+                        active_from_core0 <= 1'b1;
+                        cur_route         <= c0_p_flags[22] ? 2'd2 : 2'd0;
+                        cur_onchip        <= c0_p_dst_sram[23:0];
+                        dma_err_q         <= 1'b0;
+                        pano_rd_inflight  <= 1'b0;
+                        pano_aw_done      <= 1'b0;
+                        pano_w_done       <= 1'b0;
+                        pano_b_done       <= 1'b0;
+                        pano_wr_active    <= 1'b0;
+                        state             <= UD_PANO_RUN;
+                    end else if (|core0_fetch_arvalid) begin : latch_c0_fetch
+                        reg [31:0] sel_a;
+                        sel_a         = core0_fetch_araddr[{cf_sel_port, 5'd0} +: 32];
+                        cf_port_q     <= cf_sel_port;
+                        cf_addr_q     <= sel_a;
+                        cf_rem_q      <= core0_fetch_arlen[{cf_sel_port, 3'd0} +: 8];
+                        cf_rsp_v_q    <= 1'b0;
+                        m_axi_arvalid <= 1'b1;
+                        m_axi_araddr  <= (AXI_DATA_W >= 256)
+                                       ? {{(PA_W-32){1'b0}}, sel_a[31:5], 5'd0}
+                                       : {{(PA_W-32){1'b0}}, sel_a[31:4], 4'd0};
+                        m_axi_arlen   <= 8'd0;
+                        state         <= UD_CORE_FETCH;
+                    end
+                end
+
+                UD_CORE_FETCH: begin
+                    if (m_axi_arvalid && m_axi_arready) begin
+                        m_axi_arvalid <= 1'b0;
+                    end
+                    if (!cf_rsp_v_q && m_axi_rvalid && m_axi_rready) begin
+                        cf_data128_q <= ((AXI_DATA_W >= 256) && cf_addr_q[4])
+                                      ? m_axi_rdata[AXI_DATA_W-1 -: 128]
+                                      : m_axi_rdata[127:0];
+                        cf_rresp_q   <= m_axi_rresp;
+                        cf_rsp_v_q   <= 1'b1;
+                    end else if (cf_rsp_v_q && core0_fetch_rready[cf_port_q]) begin : next_c0_fetch
+                        reg [31:0] nxt_a;
+                        nxt_a      = cf_addr_q + 32'd16;
+                        cf_rsp_v_q <= 1'b0;
+                        if (cf_rem_q == 8'd0) begin
+                            state <= UD_IDLE;
+                        end else begin
+                            cf_rem_q      <= cf_rem_q - 8'd1;
+                            cf_addr_q     <= nxt_a;
+                            m_axi_arvalid <= 1'b1;
+                            m_axi_araddr  <= (AXI_DATA_W >= 256)
+                                           ? {{(PA_W-32){1'b0}}, nxt_a[31:5], 5'd0}
+                                           : {{(PA_W-32){1'b0}}, nxt_a[31:4], 4'd0};
+                            m_axi_arlen   <= 8'd0;
                         end
                     end
                 end
@@ -504,8 +638,8 @@ module opennpu_axi4_unified_dma #(
                         pano_wr_active <= 1'b0;
                     end
 
-                    // 3) On-Chip Shared L2 or Multicast XBAR L1 Tensor Fill
-                    if (pp_onchip_wr_v && pp_onchip_ready) begin
+                    // 3) On-Chip Shared L2 or Multicast XBAR L1 Tensor Fill (Wire-ABI Core 0 streams via `core0_pano_wr_*`!)
+                    if (!active_from_core0 && pp_onchip_wr_v && pp_onchip_ready) begin
                         if (cur_route == 2'd3) begin
                             l2_dma_valid <= 1'b1;
                             l2_dma_we    <= 1'b1;
@@ -519,9 +653,10 @@ module opennpu_axi4_unified_dma #(
                         end
                     end
 
-                    if (pp_done && dma_done_ready && (wr_b_outstanding == 8'd0)) begin
-                        m_axi_wstrb <= {AXI_STRB_W{1'b1}};
-                        state       <= UD_IDLE;
+                    if (pp_done && (active_from_core0 ? core0_pano_done_ready : dma_done_ready) && (wr_b_outstanding == 8'd0)) begin
+                        m_axi_wstrb       <= {AXI_STRB_W{1'b1}};
+                        active_from_core0 <= 1'b0;
+                        state             <= UD_IDLE;
                     end
                 end
 

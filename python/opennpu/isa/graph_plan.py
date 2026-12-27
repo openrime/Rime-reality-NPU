@@ -259,3 +259,40 @@ def encode_pano_umq_sqe(
     w[14] = ((cal_pa >> 32) & 0xFF) | ((dst_nv12_pitch & 0xFFFF) << 8) | ((route_override & 0x3) << 24)
     w[15] = src_nv12_pitch & 0x000FFFFF
     return _SQE_STRUCT.pack(*w)
+
+
+def decode_pano_umq_sqe(sqe_bytes: bytes) -> dict[str, int | tuple[int, int, int, int]]:
+    """Decode a 64-byte Panoramic Vision SQE (`OPENNPU_JOB_PANO_VISION = 4`)."""
+    if len(sqe_bytes) != 64:
+        raise ValueError(f"Expected 64-byte SQE, got {len(sqe_bytes)} bytes")
+    w = _SQE_STRUCT.unpack(sqe_bytes)
+    def _s16(v: int) -> int:
+        v &= 0xFFFF
+        return v - 0x10000 if (v & 0x8000) else v
+
+    src_pa = w[4] | ((w[5] & 0xFF) << 32)
+    dst_pa = w[8] | ((w[9] & 0xFF) << 32)
+    cal_pa = w[13] | ((w[14] & 0xFF) << 32)
+    return {
+        "job_type": w[0] & 0xFF,
+        "prio_class": (w[0] >> 8) & 0xFF,
+        "job_tag": (w[0] >> 16) & 0xFFFF,
+        "mmu_ctx": w[1] & 0x3,
+        "num_vision_stages": (w[1] >> 8) & 0xFF,
+        "pano_cfg16": (w[1] >> 16) & 0xFFFF,
+        "src_nv12_ddr_pa": src_pa,
+        "dst_onchip_sram": (w[5] >> 8) & 0x00FFFFFF,
+        "dst_w": w[6] & 0xFFFF,
+        "dst_h": (w[6] >> 16) & 0xFFFF,
+        "pages_per_stage": w[7] & 0xFFFF,
+        "num_views": (w[7] >> 16) & 0xF,
+        "dst_nv12_ddr_pa": dst_pa,
+        "src_w": (w[9] >> 8) & 0xFFFF,
+        "src_h": w[10] & 0xFFFF,
+        "imu_quat_wxyz_q14": (_s16(w[10] >> 16), _s16(w[11]), _s16(w[11] >> 16), _s16(w[12])),
+        "sphere_dist_q14": _s16(w[12] >> 16),
+        "calib_or_mesh_ddr_pa": cal_pa,
+        "dst_nv12_pitch": (w[14] >> 8) & 0xFFFF,
+        "route_override": (w[14] >> 24) & 0x3,
+        "src_nv12_pitch": w[15] & 0x000FFFFF,
+    }

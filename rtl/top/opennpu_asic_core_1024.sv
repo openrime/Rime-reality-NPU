@@ -71,6 +71,26 @@ module opennpu_asic_core_1024 #(
     input  wire [1:0]        cfg_core_geom_mode, // 0=32x32, 1=16x64, 2=1x64x16K, 3=M1_FOLD
     input  wire [1:0]        cfg_prec_mode,      // 0=INT8/W4(1x), 1=W8A16(0.5x), 2=BF16(0.25x)
     input  wire [CLUSTERS_PER_CORE-1:0] cfg_cluster_en_mask,
+    // Wire-ABI DDR Instruction Fetch & `OP22` Panoramic Forwarding Ports
+    output wire [3:0]        core_fetch_arvalid,
+    input  wire [3:0]        core_fetch_arready  = 4'b0000,
+    output wire [127:0]      core_fetch_araddr,
+    output wire [31:0]       core_fetch_arlen,
+    input  wire [3:0]        core_fetch_rvalid   = 4'b0000,
+    output wire [3:0]        core_fetch_rready,
+    input  wire [511:0]      core_fetch_rdata    = 512'd0,
+    input  wire [3:0]        core_fetch_rlast    = 4'b0000,
+    input  wire [7:0]        core_fetch_rresp    = 8'd0,
+    output wire              core_pano_cmd_valid,
+    input  wire              core_pano_cmd_ready = 1'b0,
+    output wire [447:0]      core_pano_cmd_payload,
+    input  wire              core_pano_done_valid = 1'b0,
+    input  wire              core_pano_done_error = 1'b0,
+    output wire              core_pano_done_ready,
+    input  wire              core_pano_wr_valid   = 1'b0,
+    output wire              core_pano_wr_ready,
+    input  wire [23:0]       core_pano_wr_addr    = 24'd0,
+    input  wire [255:0]      core_pano_wr_data    = 256'd0,
     // DFT / MBIST Interface for 1 MB Private L1
     input  wire              mbist_en,
     input  wire              mbist_wr_en,
@@ -117,6 +137,35 @@ module opennpu_asic_core_1024 #(
     wire [3:0]       c_awvalid, c_wvalid, c_wlast, c_bready;
     wire [511:0]     c_wdata;
     wire [63:0]      c_wstrb;
+    reg  [21:0]      c_aw_addr_q;
+    reg  [3:0]       c_bvalid_q;
+    wire [1:0]       c_wsel       = c_wvalid[0] ? 2'd0 :
+                                    c_wvalid[1] ? 2'd1 :
+                                    c_wvalid[2] ? 2'd2 : 2'd3;
+    wire [3:0]       c_wready_vec = l2_req_ready ? (4'b0001 << c_wsel) : 4'b0000;
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            c_aw_addr_q <= 22'd0;
+            c_bvalid_q  <= 4'b0000;
+        end else begin
+            if (c_awvalid[0]) begin
+                c_aw_addr_q <= c_awaddr[21:0];
+            end
+            for (integer bp = 0; bp < 4; bp = bp + 1) begin
+                if (c_wvalid[bp] && c_wready_vec[bp] && c_wlast[bp]) begin
+                    c_bvalid_q[bp] <= 1'b1;
+                end else if (c_bvalid_q[bp] && c_bready[bp]) begin
+                    c_bvalid_q[bp] <= 1'b0;
+                end
+            end
+        end
+    end
+
+    assign core_fetch_arvalid = c_arvalid[3:0];
+    assign core_fetch_araddr  = c_araddr[127:0];
+    assign core_fetch_arlen   = c_arlen[31:0];
+    assign core_fetch_rready  = c_rready[3:0];
 
     opennpu_core #(
         .MAX_BURST_BEATS    (128),
@@ -124,54 +173,65 @@ module opennpu_asic_core_1024 #(
         .IMEM_DEPTH         (256),
         .N_AXI_RD_PORTS     (6),
         .ENABLE_M1_FOLD     (1),
-        .UNIFIED_SINGLE_CLK (1'b1)
+        .UNIFIED_SINGLE_CLK (1'b1),
+        .ENABLE_ASIC_EXT    (1)
     ) u_abi_cluster0_core (
-        .clk           (clk),
-        .mat_clk       (clk),
-        .rst_n         (rst_n),
-        .s_axi_awaddr  (s_axi_awaddr),
-        .s_axi_araddr  (s_axi_araddr),
-        .s_axi_awprot  (s_axi_awprot),
-        .s_axi_arprot  (s_axi_arprot),
-        .s_axi_awvalid (s_axi_awvalid),
-        .s_axi_wvalid  (s_axi_wvalid),
-        .s_axi_bready  (s_axi_bready),
-        .s_axi_arvalid (s_axi_arvalid),
-        .s_axi_rready  (s_axi_rready),
-        .s_axi_wdata   (s_axi_wdata),
-        .s_axi_wstrb   (s_axi_wstrb),
-        .s_axi_awready (s_axi_awready),
-        .s_axi_wready  (s_axi_wready),
-        .s_axi_arready (s_axi_arready),
-        .s_axi_bvalid  (s_axi_bvalid),
-        .s_axi_rvalid  (s_axi_rvalid),
-        .s_axi_bresp   (s_axi_bresp),
-        .s_axi_rresp   (s_axi_rresp),
-        .s_axi_rdata   (s_axi_rdata),
-        .irq           (core_irq),
-        .araddr        (c_araddr),
-        .arlen         (c_arlen),
-        .arvalid       (c_arvalid),
-        .rready        (c_rready),
-        .arready       ({6{l2_req_ready}}),
-        .rvalid        ({6{l2_rsp_valid}}),
-        .rlast         ({6{l2_rsp_valid}}),
-        .hp_data       ({3{l2_rsp_rdata}}),
-        .rresp         (12'd0),
-        .rid           (24'd0),
-        .awaddr        (c_awaddr),
-        .awlen         (c_awlen),
-        .awvalid       (c_awvalid),
-        .wvalid        (c_wvalid),
-        .wlast         (c_wlast),
-        .bready        (c_bready),
-        .wdata_axi     (c_wdata),
-        .wstrb_axi     (c_wstrb),
-        .awready       ({4{l2_req_ready}}),
-        .wready        ({4{l2_req_ready}}),
-        .bvalid        ({4{1'b1}}),
-        .bresp         (8'd0),
-        .bid           (16'd0)
+        .clk                  (clk),
+        .mat_clk              (clk),
+        .rst_n                (rst_n),
+        .s_axi_awaddr         (s_axi_awaddr),
+        .s_axi_araddr         (s_axi_araddr),
+        .s_axi_awprot         (s_axi_awprot),
+        .s_axi_arprot         (s_axi_arprot),
+        .s_axi_awvalid        (s_axi_awvalid),
+        .s_axi_wvalid         (s_axi_wvalid),
+        .s_axi_bready         (s_axi_bready),
+        .s_axi_arvalid        (s_axi_arvalid),
+        .s_axi_rready         (s_axi_rready),
+        .s_axi_wdata          (s_axi_wdata),
+        .s_axi_wstrb          (s_axi_wstrb),
+        .s_axi_awready        (s_axi_awready),
+        .s_axi_wready         (s_axi_wready),
+        .s_axi_arready        (s_axi_arready),
+        .s_axi_bvalid         (s_axi_bvalid),
+        .s_axi_rvalid         (s_axi_rvalid),
+        .s_axi_bresp          (s_axi_bresp),
+        .s_axi_rresp          (s_axi_rresp),
+        .s_axi_rdata          (s_axi_rdata),
+        .irq                  (core_irq),
+        .araddr               (c_araddr),
+        .arlen                (c_arlen),
+        .arvalid              (c_arvalid),
+        .rready               (c_rready),
+        .arready              ({{2{l2_req_ready}}, core_fetch_arready}),
+        .rvalid               ({{2{l2_rsp_valid}}, core_fetch_rvalid}),
+        .rlast                ({{2{l2_rsp_valid}}, core_fetch_rlast}),
+        .hp_data              ({l2_rsp_rdata, core_fetch_rdata}),
+        .rresp                ({4'd0, core_fetch_rresp}),
+        .rid                  (24'd0),
+        .awaddr               (c_awaddr),
+        .awlen                (c_awlen),
+        .awvalid              (c_awvalid),
+        .wvalid               (c_wvalid),
+        .wlast                (c_wlast),
+        .bready               (c_bready),
+        .wdata_axi            (c_wdata),
+        .wstrb_axi            (c_wstrb),
+        .awready              (4'b1111),
+        .wready               (c_wready_vec),
+        .bvalid               (c_bvalid_q),
+        .bresp                (8'd0),
+        .bid                  (16'd0),
+        .ext_pano_cmd_valid   (core_pano_cmd_valid),
+        .ext_pano_cmd_ready   (core_pano_cmd_ready),
+        .ext_pano_cmd_payload (core_pano_cmd_payload),
+        .ext_pano_done_valid  (core_pano_done_valid),
+        .ext_pano_done_error  (core_pano_done_error),
+        .ext_pano_done_ready  (core_pano_done_ready),
+        .ext_pano_wr_valid    (core_pano_wr_valid),
+        .ext_pano_wr_ready    (core_pano_wr_ready),
+        .ext_pano_wr_addr     (core_pano_wr_addr),
+        .ext_pano_wr_data     (core_pano_wr_data)
     );
 
     // 3. Clustered 1024-MAC Multi-Precision Array (`4 x 256` Physical Sub-Clusters)
@@ -293,11 +353,11 @@ module opennpu_asic_core_1024 #(
     assign cmdq_done_valid = cq_busy_q && !(|c_arvalid) && !(|c_wvalid);
     assign core_idle       = !cq_busy_q && !vpu32_busy && !(|c_arvalid) && !(|c_wvalid);
 
-    assign l2_req_valid    = c_arvalid[0] | c_wvalid[0] | k16k_valid;
-    assign l2_req_we       = c_wvalid[0] | k16k_valid;
+    assign l2_req_valid    = c_arvalid[4] | (|c_wvalid) | k16k_valid;
+    assign l2_req_we       = (|c_wvalid) | k16k_valid;
     assign l2_req_tp2_add  = k16k_valid;
     assign l2_req_tp2_fp32 = k16k_valid;
-    assign l2_req_addr     = c_wvalid[0] ? c_awaddr[21:0] : c_araddr[21:0];
+    assign l2_req_addr     = (|c_wvalid) ? (c_awvalid[0] ? c_awaddr[21:0] : c_aw_addr_q) : c_araddr[4*32 +: 22];
     assign l2_req_wdata    = k16k_valid  ? k16k_data[DATA_W-1:0] : c_wdata[DATA_W-1:0];
     assign l2_req_wstrb    = c_wvalid[0] ? c_wstrb[DATA_W/8-1:0] : {(DATA_W/8){1'b1}};
 endmodule

@@ -1,8 +1,9 @@
 `timescale 1ns/1ps
 module opennpu_engine_dispatch #(
-    parameter integer PAYLOAD_W = 512,
-    parameter integer SEQ_W = 16,
-    parameter integer STRIP_LEGACY = 1
+    parameter integer PAYLOAD_W       = 512,
+    parameter integer SEQ_W           = 16,
+    parameter integer STRIP_LEGACY    = 1,
+    parameter integer ENABLE_ASIC_EXT = 0
 ) (
     input wire clk, rst_n,
     input wire start_valid,
@@ -22,7 +23,7 @@ module opennpu_engine_dispatch #(
     input wire [2:0] launch_ready,
     output wire [2:0] launch_cancel,
     output wire [3*PAYLOAD_W-1:0] launch_payload,
-    output reg  [6:0] launch_dma_flags,
+    output reg  [7:0] launch_dma_flags,
     output wire [11:0] launch_read_groups, launch_write_groups,
     input wire [2:0] complete_valid, complete_error, engine_fatal,
     output wire [2:0] complete_ready,
@@ -89,13 +90,14 @@ module opennpu_engine_dispatch #(
     wire [19:0] dma_hd_dp    = head_payload[2*PAYLOAD_W + 6*32 +: 20];
     wire [19:0] dma_hd_sp    = head_payload[2*PAYLOAD_W + 7*32 +: 20];
     wire hd_dma_op20      = (dma_hd_op == 32'd20);
+    wire hd_dma_op22      = (ENABLE_ASIC_EXT != 0) && (dma_hd_op == 32'd22);
     wire hd_dma_store     = (dma_hd_op == 32'd5);
     wire hd_dma_indexed   = (dma_hd_op == 32'd17);
-    wire hd_dma_dpb1      = (STRIP_LEGACY == 0) && !hd_dma_indexed && !hd_dma_op20 && dma_hd_flags[2];
-    wire hd_op4_win_en    = !hd_dma_store && !hd_dma_indexed && !hd_dma_op20 && !hd_dma_dpb1 && dma_hd_flags[7];
-    wire hd_op4_fast_rows = !hd_dma_store && !hd_dma_indexed && !hd_dma_op20 && !hd_dma_dpb1 && !dma_hd_flags[3] &&
+    wire hd_dma_dpb1      = (STRIP_LEGACY == 0) && !hd_dma_indexed && !hd_dma_op20 && !hd_dma_op22 && dma_hd_flags[2];
+    wire hd_op4_win_en    = !hd_dma_store && !hd_dma_indexed && !hd_dma_op20 && !hd_dma_op22 && !hd_dma_dpb1 && dma_hd_flags[7];
+    wire hd_op4_fast_rows = !hd_dma_store && !hd_dma_indexed && !hd_dma_op20 && !hd_dma_op22 && !hd_dma_dpb1 && !dma_hd_flags[3] &&
                             (hd_op4_win_en || (dma_hd_rows <= 16'd1) || ({12'd0, dma_hd_sp} >= dma_hd_bytes));
-    wire hd_op5_fast_rows = hd_dma_store && !hd_dma_indexed && !hd_dma_op20 &&
+    wire hd_op5_fast_rows = hd_dma_store && !hd_dma_indexed && !hd_dma_op20 && !hd_dma_op22 &&
                             (dma_hd_bytes != 32'd0) && (dma_hd_bytes[3:0] == 4'd0) &&
                             ((dma_hd_rows <= 16'd1) || ({12'd0, dma_hd_dp} >= dma_hd_bytes));
     reg  [3:0]  hd_store_ovl;
@@ -259,7 +261,7 @@ module opennpu_engine_dispatch #(
                 if (!rst_n) begin
                     offered[2]            <= 1'b0;
                     running[2]            <= 1'b0;
-                    launch_dma_flags      <= 7'd0;
+                    launch_dma_flags      <= 8'd0;
                     dma_inflight          <= 3'd0;
                     dma_pipe_mode         <= 2'd0;
                     dma_pipe_group        <= 4'd0;
@@ -278,7 +280,7 @@ module opennpu_engine_dispatch #(
                 end else if (start_valid && start_ready) begin
                     count[2]         <= start_count[2*SEQ_W +: SEQ_W];
                     retired[2]       <= 0;
-                    launch_dma_flags <= 7'd0;
+                    launch_dma_flags <= 8'd0;
                     dma_inflight     <= 3'd0;
                     dma_pipe_mode    <= 2'd0;
                     dma_pipe_group   <= 4'd0;
@@ -288,7 +290,7 @@ module opennpu_engine_dispatch #(
                 end else begin
                     if (take_head[2]) begin
                         payload[2]            <= head_payload[2*PAYLOAD_W +: PAYLOAD_W];
-                        launch_dma_flags      <= {hd_op5_fast_rows, hd_op4_fast_rows, hd_op4_win_en,
+                        launch_dma_flags      <= {hd_dma_op22, hd_op5_fast_rows, hd_op4_fast_rows, hd_op4_win_en,
                                                   hd_dma_dpb1, hd_dma_indexed, hd_dma_store, hd_dma_op20};
                         read_groups[2]        <= head_read_groups[11:8];
                         write_groups[2]       <= head_write_groups[11:8];

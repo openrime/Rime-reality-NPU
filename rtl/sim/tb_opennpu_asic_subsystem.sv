@@ -21,11 +21,16 @@
 // =============================================================================
 module tb_opennpu_asic_subsystem;
     reg clk;
+    reg main_clk_en;
     reg async_rst_n;
 
     initial begin
-        clk = 1'b0;
-        forever #0.5 clk = ~clk;
+        clk         = 1'b0;
+        main_clk_en = 1'b1;
+        forever begin
+            if (!main_clk_en) @(posedge main_clk_en);
+            #0.5 clk = ~clk;
+        end
     end
 
     wire         core1_pwr_on, core1_iso_en;
@@ -50,8 +55,10 @@ module tb_opennpu_asic_subsystem;
     wire         s_awready, s_wready, s_bvalid, s_arready, s_rvalid;
     wire [1:0]   s_bresp, s_rresp;
     wire [31:0]  s_rdata;
-    reg  [11:0]  s_araddr;
-    reg          s_arvalid;
+    reg  [11:0]  s_awaddr, s_araddr;
+    reg          s_awvalid, s_wvalid, s_bready, s_arvalid, s_rready;
+    reg  [31:0]  s_wdata;
+    reg  [3:0]   s_wstrb;
 
     // -------------------------------------------------------------------------
     // Byte-Addressable Simulated 256 KB DDR Window + 3-Cycle Delayed AXI `B`
@@ -174,17 +181,17 @@ module tb_opennpu_asic_subsystem;
         .core1_pwr_switch_ack (core1_pwr_on),
         .core1_pwr_switch_on  (core1_pwr_on),
         .core1_iso_clamp_en   (core1_iso_en),
-        .s_axi_awaddr         (12'd0),
+        .s_axi_awaddr         (s_awaddr),
         .s_axi_awprot         (3'd0),
-        .s_axi_awvalid        (1'b0),
+        .s_axi_awvalid        (s_awvalid),
         .s_axi_awready        (s_awready),
-        .s_axi_wdata          (32'd0),
-        .s_axi_wstrb          (4'd0),
-        .s_axi_wvalid         (1'b0),
+        .s_axi_wdata          (s_wdata),
+        .s_axi_wstrb          (s_wstrb),
+        .s_axi_wvalid         (s_wvalid),
         .s_axi_wready         (s_wready),
         .s_axi_bresp          (s_bresp),
         .s_axi_bvalid         (s_bvalid),
-        .s_axi_bready         (1'b1),
+        .s_axi_bready         (s_bready),
         .s_axi_araddr         (s_araddr),
         .s_axi_arprot         (3'd0),
         .s_axi_arvalid        (s_arvalid),
@@ -192,7 +199,7 @@ module tb_opennpu_asic_subsystem;
         .s_axi_rdata          (s_rdata),
         .s_axi_rresp          (s_rresp),
         .s_axi_rvalid         (s_rvalid),
-        .s_axi_rready         (1'b1),
+        .s_axi_rready         (s_rready),
         .cmdq_push_valid      (cmdq_push_v),
         .cmdq_push_ready      (cmdq_push_r),
         .cmdq_push_desc       (cmdq_desc),
@@ -261,8 +268,14 @@ module tb_opennpu_asic_subsystem;
 
     // -------------------------------------------------------------------------
     // Companion 128-Bit AXI (`AXI_DATA_W = 128`, `asic_1x256` profile) Unit Instance
+    //   Clocked by `p128_clk` so max-dimension `65534x2` / `2x65534` boundary
+    //   termination tests run in <0.5s without ticking the 2x1024-MAC subsystem.
     // -------------------------------------------------------------------------
+    reg          p128_clk;
     reg          p128_cmd_v;
+    reg  [2:0]   p128_tgt_model, p128_lens_model;
+    reg          p128_wr_onchip_en, p128_wr_ddr_en, p128_ext_en;
+    reg  [15:0]  p128_dst_h, p128_dst_w;
     wire         p128_cmd_r, p128_done_v, p128_fault;
     wire [31:0]  p128_crc, p128_hits;
     wire         p128_rd_v, p128_wr_v, p128_oc_v;
@@ -278,13 +291,27 @@ module tb_opennpu_asic_subsystem;
     reg          p128_rsp_v;
     reg  [127:0] p128_rsp_d;
 
+    // Passive Core 0 Wire-ABI `OP5` Store Spy (captures `X0` data stored after Wire-ABI `OP22 -> X0`)
+    reg          spy_c0_op5_seen;
+    reg  [127:0] spy_c0_op5_wdata;
+    always @(posedge clk or negedge async_rst_n) begin
+        if (!async_rst_n) begin
+            spy_c0_op5_seen  <= 1'b0;
+            spy_c0_op5_wdata <= 128'd0;
+        end else if (dut.u_opennpu_subsystem_core.u_npu_core0_aon.c_wvalid[0] &&
+                     dut.u_opennpu_subsystem_core.u_npu_core0_aon.l2_req_ready) begin
+            spy_c0_op5_seen  <= 1'b1;
+            spy_c0_op5_wdata <= dut.u_opennpu_subsystem_core.u_npu_core0_aon.c_wdata[127:0];
+        end
+    end
+
     function automatic [7:0] read_sim_ddr128(input [11:0] a);
         begin
             read_sim_ddr128 = sim_ddr128_wr_v[a] ? sim_ddr128_wr[a] : sim_ddr128_stim[a];
         end
     endfunction
 
-    always @(posedge clk or negedge async_rst_n) begin
+    always @(posedge p128_clk or negedge async_rst_n) begin
         if (!async_rst_n) begin
             p128_rsp_v <= 1'b0;
             p128_rsp_d <= 128'd0;
@@ -314,36 +341,37 @@ module tb_opennpu_asic_subsystem;
         .PA_W       (40),
         .AXI_DATA_W (128)
     ) u_pano_axi128_dut (
-        .clk                 (clk),
+        .clk                 (p128_clk),
         .rst_n               (async_rst_n),
         .dft_scan_en         (1'b0),
         .cmd_valid           (p128_cmd_v),
         .cmd_ready           (p128_cmd_r),
-        .cmd_target_model    (3'd0),
-        .cmd_lens_model      (3'd0),
+        .cmd_target_model    (p128_tgt_model),
+        .cmd_lens_model      (p128_lens_model),
         .cmd_src_fmt         (3'd0),
         .cmd_dst_fmt         (3'd0),
         .cmd_dual_eye        (1'b0),
         .cmd_wrap_x          (1'b1),
-        .cmd_write_onchip    (1'b0),
-        .cmd_write_ddr       (1'b1),
+        .cmd_write_onchip    (p128_wr_onchip_en),
+        .cmd_write_ddr       (p128_wr_ddr_en),
         .cmd_num_views       (4'd1),
         .cmd_src_h           (16'd4),
         .cmd_src_w           (16'd36),
         .cmd_src_pitch       (20'd36),
-        .cmd_dst_h           (16'd2),
-        .cmd_dst_w           (16'd18),
+        .cmd_dst_h           (p128_dst_h),
+        .cmd_dst_w           (p128_dst_w),
         .cmd_dst_pitch       (20'd0),
         .cmd_src_base_pa     (40'h00_0000_0100),
         .cmd_dst_ddr_pa      (40'h00_0000_0800),
         .cmd_calib_pa        (40'd0),
+        .cmd_addr_limit_pa   (41'h100_0000_0000),
         .cmd_dst_onchip_addr (24'd0),
         .cmd_imu_qw_q14      (16'sd16384),
         .cmd_imu_qx_q14      (16'sd0),
         .cmd_imu_qy_q14      (16'sd0),
         .cmd_imu_qz_q14      (16'sd0),
         .cmd_sphere_dist_q14 (16'sd8192),
-        .ext_lens_en         (1'b0),
+        .ext_lens_en         (p128_ext_en),
         .ext_ray_x_q14       (p128_rx),
         .ext_ray_y_q14       (p128_ry),
         .ext_ray_z_q14       (p128_rz),
@@ -425,6 +453,72 @@ module tb_opennpu_asic_subsystem;
         end
     endtask
 
+    task automatic axil_write32(input [11:0] addr, input [31:0] val);
+        integer t_w;
+        begin
+            @(negedge clk);
+            s_awaddr  = addr;
+            s_wdata   = val;
+            s_wstrb   = 4'hF;
+            s_awvalid = 1'b1;
+            s_wvalid  = 1'b1;
+            s_bready  = 1'b0;
+            t_w = 0;
+            do begin
+                @(posedge clk);
+                t_w = t_w + 1;
+            end while ((!s_awready || !s_wready) && (t_w < 200));
+            @(negedge clk);
+            s_awvalid = 1'b0;
+            s_wvalid  = 1'b0;
+            t_w = 0;
+            while (!s_bvalid && (t_w < 200)) begin
+                @(posedge clk);
+                t_w = t_w + 1;
+            end
+            @(negedge clk);
+            if (!s_bvalid || (s_bresp !== 2'b00)) begin
+                $fatal(1, "[FAIL] AXI-Lite write 0x%03x=0x%08x failed (bvalid=%b bresp=%b)!",
+                       addr, val, s_bvalid, s_bresp);
+            end
+            s_bready = 1'b1;
+            @(posedge clk);
+            @(negedge clk);
+            s_bready = 1'b0;
+        end
+    endtask
+
+    task automatic axil_read32(input [11:0] addr, output [31:0] val);
+        integer t_r;
+        begin
+            @(negedge clk);
+            s_araddr  = addr;
+            s_arvalid = 1'b1;
+            s_rready  = 1'b0;
+            t_r = 0;
+            do begin
+                @(posedge clk);
+                t_r = t_r + 1;
+            end while (!s_arready && (t_r < 200));
+            @(negedge clk);
+            s_arvalid = 1'b0;
+            t_r = 0;
+            while (!s_rvalid && (t_r < 200)) begin
+                @(posedge clk);
+                t_r = t_r + 1;
+            end
+            @(negedge clk);
+            if (!s_rvalid || (s_rresp !== 2'b00)) begin
+                $fatal(1, "[FAIL] AXI-Lite read 0x%03x failed!", addr);
+            end
+            val      = s_rdata;
+            s_rready = 1'b1;
+            @(posedge clk);
+            @(negedge clk);
+            s_rready = 1'b0;
+        end
+    endtask
+
     integer idx, r_i, c_i;
     reg [255:0] cqe_got;
 
@@ -435,10 +529,25 @@ module tb_opennpu_asic_subsystem;
         cmdq_desc           = 128'd0;
         umq_sqe_v           = 1'b0;
         umq_sqe_d           = 512'd0;
+        s_awaddr            = 12'd0;
+        s_awvalid           = 1'b0;
+        s_wdata             = 32'd0;
+        s_wstrb             = 4'hF;
+        s_wvalid            = 1'b0;
+        s_bready            = 1'b0;
         s_araddr            = 12'h014;
         s_arvalid           = 1'b0;
+        s_rready            = 1'b0;
         inject_bresp_slverr = 1'b0;
+        p128_clk            = 1'b0;
         p128_cmd_v          = 1'b0;
+        p128_tgt_model      = 3'd0;
+        p128_lens_model     = 3'd0;
+        p128_wr_onchip_en   = 1'b0;
+        p128_wr_ddr_en      = 1'b1;
+        p128_ext_en         = 1'b0;
+        p128_dst_h          = 16'd2;
+        p128_dst_w          = 16'd18;
 
         for (idx = 0; idx < 262144; idx = idx + 1) sim_ddr_stim[idx]    = 8'd0;
         for (idx = 0; idx < 4096;   idx = idx + 1) sim_ddr128_stim[idx] = 8'd0;
@@ -523,7 +632,7 @@ module tb_opennpu_asic_subsystem;
         $display("[PASS] Test 2: 128-bit OP22 Decode + 18x2 Unaligned Tightly-Packed NV12 (54B exact) + Delayed B-Resp OK");
 
         // =====================================================================
-        // Test 3: True Dual-Eye Stitching & Complementary Seam Blend (`dual_eye=1`)
+        // Test 3: True Dual-Eye Stitching & Multi-Point Complementary Seam Blend (`dual_eye=1`)
         // =====================================================================
         // Side-by-side 64x32 NV12 at 0x01_0001_2000 (`off = 0x12000`):
         // Front eye (cols 0..31): Y = 210, U = 128, V = 128
@@ -537,7 +646,9 @@ module tb_opennpu_asic_subsystem;
             sim_ddr_stim[18'h12000 + 18'(32 * 64 + idx)] = 8'd128;
         end
         // tgt=0(ERP), lens=1(Equidistant), sfmt=0, dfmt=0, dual_eye=1, wr_onchip=0, wr_ddr=1, wrap_x=1 => 16'hD008
-        // Use dst_w=34, dst_h=8 so col x=8 lands exactly on lon=-90 deg (`(2*8+1)/34 = 0.5 -> z = 0` seam center!)
+        // Use dst_w=102, dst_h=8 so three consecutive columns x=24,25,26 sample asymmetric & center points
+        // strictly inside the `|z| <= 0.12` overlap band (`z = -0.0604, 0.0000, +0.0604`, smoothstep
+        // weights `alpha = 0.1545, 0.5000, 0.8455` -> independent reference luma `117, 155, 193`)!
         submit_sqe_and_wait_cqe(
             {32'd0, 32'd0, 32'd0,
              {16'd8192, 16'd0},
@@ -546,7 +657,7 @@ module tb_opennpu_asic_subsystem;
              {8'd0, 16'd64, 8'h01},
              32'h0002_2000,
              {12'd0, 4'd1, 16'd1},
-             {16'd8, 16'd34},
+             {16'd8, 16'd102},
              {24'd0, 8'h01},
              32'h0001_2000,
              32'd0, 32'd0,
@@ -554,51 +665,66 @@ module tb_opennpu_asic_subsystem;
              {16'hCA03, 8'd0, 8'd4}},
             16'hCA03, 8'd0, cqe_got
         );
-        // Equator row y=4: col 17 (+Z front) ~ 210, col 0 (-Z rear) ~ 100 (NOT blacked out!), col 8 (-X seam z=0) ~ 155
-        if (read_sim_ddr(18'h22000 + 18'(4 * 34 + 17)) < 8'd195) begin
-            $fatal(1, "[FAIL] Test 3: Front hemisphere luma=%0d expected ~210!", read_sim_ddr(18'h22000 + 18'(4 * 34 + 17)));
+        // Equator row y=4 checked tightly against independent smoothstep reference:
+        //   col 0 (-Z pure rear) = 100, col 24 = 117, col 25 (z=0) = 155, col 26 = 193, col 51 (+Z pure front) = 210
+        if (read_sim_ddr(18'h22000 + 18'(4 * 102 + 51)) < 8'd206 || read_sim_ddr(18'h22000 + 18'(4 * 102 + 51)) > 8'd214) begin
+            $fatal(1, "[FAIL] Test 3: Front hemisphere luma=%0d expected 210+/-4!", read_sim_ddr(18'h22000 + 18'(4 * 102 + 51)));
         end
-        if (read_sim_ddr(18'h22000 + 18'(4 * 34 + 0)) < 8'd85 || read_sim_ddr(18'h22000 + 18'(4 * 34 + 0)) > 8'd120) begin
-            $fatal(1, "[FAIL] Test 3: Rear hemisphere luma=%0d expected ~100 from Eye 1!", read_sim_ddr(18'h22000 + 18'(4 * 34 + 0)));
+        if (read_sim_ddr(18'h22000 + 18'(4 * 102 + 0)) < 8'd96 || read_sim_ddr(18'h22000 + 18'(4 * 102 + 0)) > 8'd104) begin
+            $fatal(1, "[FAIL] Test 3: Rear hemisphere luma=%0d expected 100+/-4 from Eye 1!", read_sim_ddr(18'h22000 + 18'(4 * 102 + 0)));
         end
-        if (read_sim_ddr(18'h22000 + 18'(4 * 34 + 8)) < 8'd130 || read_sim_ddr(18'h22000 + 18'(4 * 34 + 8)) > 8'd180) begin
-            $fatal(1, "[FAIL] Test 3: Equatorial dual-eye seam luma=%0d expected blended ~155!", read_sim_ddr(18'h22000 + 18'(4 * 34 + 8)));
+        if (read_sim_ddr(18'h22000 + 18'(4 * 102 + 24)) < 8'd113 || read_sim_ddr(18'h22000 + 18'(4 * 102 + 24)) > 8'd121) begin
+            $fatal(1, "[FAIL] Test 3: Rear-weighted seam (x=24, alpha=0.155) luma=%0d expected 117+/-4!",
+                   read_sim_ddr(18'h22000 + 18'(4 * 102 + 24)));
         end
-        $display("[PASS] Test 3: Dual-Eye Two-Camera Stitching & Complementary Equatorial Seam Blend OK");
+        if (read_sim_ddr(18'h22000 + 18'(4 * 102 + 25)) < 8'd151 || read_sim_ddr(18'h22000 + 18'(4 * 102 + 25)) > 8'd159) begin
+            $fatal(1, "[FAIL] Test 3: Mid-seam (x=25, alpha=0.500) luma=%0d expected 155+/-4!",
+                   read_sim_ddr(18'h22000 + 18'(4 * 102 + 25)));
+        end
+        if (read_sim_ddr(18'h22000 + 18'(4 * 102 + 26)) < 8'd189 || read_sim_ddr(18'h22000 + 18'(4 * 102 + 26)) > 8'd197) begin
+            $fatal(1, "[FAIL] Test 3: Front-weighted seam (x=26, alpha=0.845) luma=%0d expected 193+/-4!",
+                   read_sim_ddr(18'h22000 + 18'(4 * 102 + 26)));
+        end
+        $display("[PASS] Test 3: Dual-Eye Two-Camera Stitching & 3-Column Smoothstep Seam Band Reference Match OK");
 
         // =====================================================================
-        // Test 4: 13-Param `OmniRadtanPro` Calibration Block + 64-Bit `4096x2048` High-Res
+        // Test 4: 16B-Unaligned (`0x8010`, `bit[4]=1`) 13-Param `OmniRadtanPro` Calibration +
+        //         `150-deg` Wide-FOV + Exact `xi=0.0` (`dewarp`) + Non-Square `24x8` & `4096x2048` High-Res
         // =====================================================================
-        // Write 64B Eye-0 calibration block at 0x01_0000_8000 (`off = 0x08000`)
-        write_i32_sim_ddr(18'h08000, 16 * 256);   // fx = 16.0 (Q23.8)
-        write_i32_sim_ddr(18'h08004, 16 * 256);   // fy = 16.0
-        write_i32_sim_ddr(18'h08008, 3968);       // cx = 15.5
-        write_i32_sim_ddr(18'h0800C, 3968);       // cy = 15.5
-        write_i32_sim_ddr(18'h08010, 13926);      // xi = 0.85 (Q17.14)
-        write_i32_sim_ddr(18'h08014, -819);       // k1 = -0.05
-        write_i32_sim_ddr(18'h08018, 164);        // k2 = +0.01
-        write_i32_sim_ddr(18'h0801C, -32);        // k3 = -0.002
-        write_i32_sim_ddr(18'h08020, 16);         // k4 = +0.001
-        write_i32_sim_ddr(18'h08024, 82);         // p1 = +0.005
-        write_i32_sim_ddr(18'h08028, -82);        // p2 = -0.005
-        write_i32_sim_ddr(18'h0802C, 64);         // s1 = +0.004
-        write_i32_sim_ddr(18'h08030, -64);        // s2 = -0.004
-        write_i32_sim_ddr(18'h08034, 0);          // eye_src_off = 0
-        write_i32_sim_ddr(18'h08038, 16384);      // tan(fov/2) = 1.0
-        write_i32_sim_ddr(18'h0803C, 8192);       // sphere_dist = 0.5
+        // Poison 0x8000..0x800F and write 64B Eye-0 calibration block at 16B-aligned `0x01_0000_8010`!
+        write_i32_sim_ddr(18'h08000, 32'shDEAD_BEEF);
+        write_i32_sim_ddr(18'h08004, 32'shDEAD_BEEF);
+        write_i32_sim_ddr(18'h08008, 32'shDEAD_BEEF);
+        write_i32_sim_ddr(18'h0800C, 32'shDEAD_BEEF);
+        write_i32_sim_ddr(18'h08010, 16 * 256);   // fx = 16.0 (Q23.8)
+        write_i32_sim_ddr(18'h08014, 16 * 256);   // fy = 16.0
+        write_i32_sim_ddr(18'h08018, 3968);       // cx = 15.5
+        write_i32_sim_ddr(18'h0801C, 3968);       // cy = 15.5
+        write_i32_sim_ddr(18'h08020, 13926);      // xi = 0.85 (Q17.14)
+        write_i32_sim_ddr(18'h08024, -819);       // k1 = -0.05
+        write_i32_sim_ddr(18'h08028, 164);        // k2 = +0.01
+        write_i32_sim_ddr(18'h0802C, -32);        // k3 = -0.002
+        write_i32_sim_ddr(18'h08030, 16);         // k4 = +0.001
+        write_i32_sim_ddr(18'h08034, 82);         // p1 = +0.005
+        write_i32_sim_ddr(18'h08038, -82);        // p2 = -0.005
+        write_i32_sim_ddr(18'h0803C, 64);         // s1 = +0.004
+        write_i32_sim_ddr(18'h08040, -64);        // s2 = -0.004
+        write_i32_sim_ddr(18'h08044, 0);          // eye_src_off = 0
+        write_i32_sim_ddr(18'h08048, 61146);      // tan(150 deg / 2) = 3.73205 -> 61146 in Q17.14 (> 32767!)
+        write_i32_sim_ddr(18'h0804C, 32'h0001_0000); // sphere_dist_present=1, sphere_dist_q14 = 0 (`xi = 0.0` dewarp!)
 
-        // tgt=1(Pinhole), lens=6(OmniRadtanPro), sfmt=0, dfmt=0, wr_ddr=1 => 16'h4031
+        // tgt=1(Pinhole), lens=6(OmniRadtanPro), sfmt=0, dfmt=0, wr_ddr=1 => 16'h4031; square 8x8 at 150-deg wide FOV!
         submit_sqe_and_wait_cqe(
             {32'd0,
              {8'd0, 16'd0, 8'h01},      // w[14]: calib_pa[39:32] = 0x01
-             32'h0000_8000,             // w[13]: calib_pa[31:0]  = 0x0000_8000
+             32'h0000_8010,             // w[13]: calib_pa[31:0]  = 0x0000_8010 (16B-aligned, bit[4]=1!)
              {16'd8192, 16'd0},
              {16'd0,    16'd0},
              {16'd16384, 16'd32},
              {8'd0, 16'd32, 8'h01},
              32'h0002_3000,
              {12'd0, 4'd1, 16'd1},
-             {16'd4, 16'd8},
+             {16'd8, 16'd8},
              {24'd0, 8'h01},
              32'h0001_2000,
              32'd0, 32'd0,
@@ -607,8 +733,48 @@ module tb_opennpu_asic_subsystem;
             16'hCA04, 8'd0, cqe_got
         );
         if (dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.cal_fx_q8[0] !== 32'sd4096 ||
-            dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.cal_s1_q14[0] !== 32'sd64) begin
-            $fatal(1, "[FAIL] Test 4: 13-param OmniRadtanPro calibration block was not loaded!");
+            dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.cal_s1_q14[0] !== 32'sd64 ||
+            dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.cal_tan_fov_q14 !== 32'sd61146 ||
+            dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.cfg_dist_e_q14 !== 16'sd0) begin
+            $fatal(1, "[FAIL] Test 4: 16B-aligned 0x8010 calib block or xi=0 override failed (fx=%0d s1=%0d tfov=%0d dist=%0d)!",
+                   dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.cal_fx_q8[0],
+                   dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.cal_s1_q14[0],
+                   dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.cal_tan_fov_q14,
+                   dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.cfg_dist_e_q14);
+        end
+        // Verify bottom-right pixel (x=7, y=7) of 150-deg wide-FOV square target has positive +X and negative -Y ray (no Q2.14 wrap!)
+        if (dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.ray_wx_q14 <= 16'sd8000 ||
+            dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.ray_wy_q14 >= -16'sd8000) begin
+            $fatal(1, "[FAIL] Test 4: 150-deg wide-FOV perspective ray wrapped (wx=%0d wy=%0d)!",
+                   dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.ray_wx_q14,
+                   dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.ray_wy_q14);
+        end
+
+        // Non-square 3:1 (`24x8`, equivalent to `384x128`) 90-deg FOV perspective target -> 64x8 ERP source:
+        // Last pixel `(x=23, y=7)` has `mx_q14 = +47040 > 32767`; unit normalization MUST project into right hemisphere (`wx > +13000`, `base_x0 >= 42`)!
+        submit_sqe_and_wait_cqe(
+            {32'd0, 32'd0, 32'd0,
+             {16'd0,    16'd0},         // sphere_dist_q14 = 0 (`xi = 0.0` via SQE command path!)
+             {16'd0,    16'd0},
+             {16'd16384, 16'd8},
+             {8'd0, 16'd64, 8'h01},
+             32'h0002_3400,
+             {12'd0, 4'd1, 16'd1},
+             {16'd8, 16'd24},           // 24x8 (3:1 aspect ratio, 90-deg vertical FOV!)
+             {24'd0, 8'h01},
+             32'h0001_0000,
+             32'd0, 32'd0,
+             {16'hC001, 8'd0, 8'd0},    // tgt=1(Pinhole), lens=0(ERP), wr_ddr=1, wrap_x=1
+             {16'hCA4B, 8'd0, 8'd4}},
+            16'hCA4B, 8'd0, cqe_got
+        );
+        if (dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.cfg_dist_e_q14 !== 16'sd0 ||
+            dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.ray_wx_q14 <= 16'sd13000 ||
+            dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.base_x0 < 17'sd42) begin
+            $fatal(1, "[FAIL] Test 4: Non-square 3:1 perspective rightmost ray wrapped left (wx=%0d base_x0=%0d dist=%0d)!",
+                   dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.ray_wx_q14,
+                   dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.base_x0,
+                   dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.cfg_dist_e_q14);
         end
 
         // High-resolution 4096x2048 ERP source coordinate test (verifies 64-bit overflow-free numerator!)
@@ -764,7 +930,14 @@ module tb_opennpu_asic_subsystem;
 
         // =====================================================================
         // Test 7: 128-Bit AXI (`AXI_DATA_W = 128`, `asic_1x256`) `18x2` NV12 Check
+        //         + Full `65534x2` & `2x65534` Max-Dimension Tile Boundary Walk
         // =====================================================================
+        // Pause `clk` on the 2x1024-MAC subsystem during standalone `p128_clk` checks
+        // so Verilator only evaluates `u_pano_axi128_dut` (<2s instead of ticking 2048 MACs!).
+        @(negedge clk);
+        main_clk_en = 1'b0;
+        #1;
+
         // Source 36x4 NV12 at 0x100: monotonic luma ramp across both 16B halves of 32B cache line + neutral UV=128
         for (r_i = 0; r_i < 4; r_i = r_i + 1) begin
             for (c_i = 0; c_i < 36; c_i = c_i + 1) begin
@@ -773,36 +946,293 @@ module tb_opennpu_asic_subsystem;
         end
         for (idx = 0; idx < 72; idx = idx + 1) sim_ddr128_stim[12'h100 + 12'(144 + idx)] = 8'd128;
         for (idx = 0; idx < 80; idx = idx + 1) sim_ddr128_stim[12'h800 + 12'(idx)] = 8'h5A;
-        @(posedge clk);
-        p128_cmd_v <= 1'b1;
-        while (!p128_cmd_r) @(posedge clk);
-        @(posedge clk);
-        p128_cmd_v <= 1'b0;
+        p128_tgt_model    = 3'd0;
+        p128_lens_model   = 3'd0;
+        p128_ext_en       = 1'b0;
+        p128_wr_onchip_en = 1'b0;
+        p128_wr_ddr_en    = 1'b1;
+        p128_dst_h        = 16'd2;
+        p128_dst_w        = 16'd18;
+        #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
+        p128_cmd_v = 1'b1;
+        while (!p128_cmd_r) begin
+            #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
+        end
+        #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
+        p128_cmd_v = 1'b0;
 
         begin : wait_p128
             integer w128;
             w128 = 0;
             while (!p128_done_v && (w128 < 50000)) begin
-                @(posedge clk);
+                #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
                 w128 = w128 + 1;
             end
             if (!p128_done_v || p128_fault) begin
-                $fatal(1, "[FAIL] Test 7: 128-bit AXI OP22 timeout or fault!");
+                $fatal(1, "[FAIL] Test 7a: 128-bit AXI OP22 timeout or fault!");
             end
         end
+        #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
         for (idx = 0; idx < 54; idx = idx + 1) begin
             if (!sim_ddr128_wr_v[12'h800 + 12'(idx)]) begin
-                $fatal(1, "[FAIL] Test 7: 128-bit AXI 18x2 NV12 byte [%0d] unwritten!", idx);
+                $fatal(1, "[FAIL] Test 7a: 128-bit AXI 18x2 NV12 byte [%0d] unwritten!", idx);
             end
         end
         if (sim_ddr128_wr_v[12'h800 + 12'd54] || (read_sim_ddr128(12'h800 + 12'd54) !== 8'h5A)) begin
-            $fatal(1, "[FAIL] Test 7: 128-bit AXI 18x2 NV12 overrun at byte 54!");
+            $fatal(1, "[FAIL] Test 7a: 128-bit AXI 18x2 NV12 overrun at byte 54!");
         end
         if (read_sim_ddr128(12'h800 + 12'd1) >= read_sim_ddr128(12'h800 + 12'd16)) begin
-            $fatal(1, "[FAIL] Test 7: 128-bit AXI 2-beat cache line assembly ramp corrupted (%0d >= %0d)!",
+            $fatal(1, "[FAIL] Test 7a: 128-bit AXI 2-beat cache line assembly ramp corrupted (%0d >= %0d)!",
                    read_sim_ddr128(12'h800 + 12'd1), read_sim_ddr128(12'h800 + 12'd16));
         end
-        $display("[PASS] Test 7: 128-Bit AXI (asic_1x256) 2-Beat Cache Refill & 18x2 NV12 Writeback OK");
+
+        // 7b & 7c: Full `65534x2` and `2x65534` macro-tile boundary termination (no 16-bit wrap!)
+        // Use fast external-lens out-of-FOV mode (`tgt=1, lens=2, ext_en=1, ext_uv_valid=0`, 5 cyc/px)
+        // so all 262,136 pixels walk `0..65533` through `PP_NEXT_PIXEL` in ~1.3M cycles (<2s)!
+        p128_tgt_model    = 3'd1;
+        p128_lens_model   = 3'd2;
+        p128_ext_en       = 1'b1;
+        p128_wr_onchip_en = 1'b0;
+        p128_wr_ddr_en    = 1'b0;
+        p128_dst_w        = 16'd65534;
+        p128_dst_h        = 16'd2;
+        while (!p128_cmd_r) begin
+            #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
+        end
+        p128_cmd_v = 1'b1;
+        #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
+        p128_cmd_v = 1'b0;
+        begin : wait_p128_max_w
+            integer w_mw;
+            reg     saw_last_col;
+            w_mw         = 0;
+            saw_last_col = 1'b0;
+            while (!p128_done_v && (w_mw < 2000000)) begin
+                if (u_pano_axi128_dut.cur_dst_x == 16'd65533) saw_last_col = 1'b1;
+                #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
+                w_mw = w_mw + 1;
+            end
+            if (!p128_done_v || p128_fault || !saw_last_col) begin
+                $fatal(1, "[FAIL] Test 7b: 65534x2 max-width tile walker wrapped or timed out (done=%b fault=%b last=%b)!",
+                       p128_done_v, p128_fault, saw_last_col);
+            end
+        end
+        #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
+
+        p128_dst_w = 16'd2;
+        p128_dst_h = 16'd65534;
+        while (!p128_cmd_r) begin
+            #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
+        end
+        p128_cmd_v = 1'b1;
+        #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
+        p128_cmd_v = 1'b0;
+        begin : wait_p128_max_h
+            integer w_mh;
+            reg     saw_last_row;
+            w_mh         = 0;
+            saw_last_row = 1'b0;
+            while (!p128_done_v && (w_mh < 2000000)) begin
+                if (u_pano_axi128_dut.cur_dst_y == 16'd65533) saw_last_row = 1'b1;
+                #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
+                w_mh = w_mh + 1;
+            end
+            if (!p128_done_v || p128_fault || !saw_last_row) begin
+                $fatal(1, "[FAIL] Test 7c: 2x65534 max-height tile walker wrapped or timed out (done=%b fault=%b last=%b)!",
+                       p128_done_v, p128_fault, saw_last_row);
+            end
+        end
+        #0.2 p128_clk = 1'b1; #0.2 p128_clk = 1'b0;
+        main_clk_en = 1'b1;
+        repeat (4) @(posedge clk);
+        $display("[PASS] Test 7: 128-Bit AXI 18x2 NV12 + Max-Dimension 65534x2 & 2x65534 Termination OK");
+        $fflush();
+
+        // =====================================================================
+        // Test 8: Direct 64-Byte `OP22 -> X0 -> OP5` Wire-ABI Core Program via `s_axi_*`
+        //         + Dynamic Calibration `cal_src_off` OOB / Alias Fail-Closed Check
+        // =====================================================================
+        begin : test8_wire_abi_op22
+            reg [31:0] mmio_st, mmio_done_st, mmio_tag;
+            integer    poll_c0;
+            // Clear 128-byte Task Table page header at `0x0000_1000` and 2x64-byte records at `0x0000_2000`
+            for (idx = 0; idx < 128; idx = idx + 1) sim_ddr_stim[18'h01000 + 18'(idx)] = 8'd0;
+            for (idx = 0; idx < 128; idx = idx + 1) sim_ddr_stim[18'h02000 + 18'(idx)] = 8'd0;
+            for (idx = 0; idx < 128; idx = idx + 1) sim_ddr_stim[18'h27000 + 18'(idx)] = 8'hC3;
+
+            // 128B Task Table Header (`magic=0x4E315047, version=2, cmd_addr=0x2000, records=2, dma_cnt=2`)
+            {sim_ddr_stim[18'h01003], sim_ddr_stim[18'h01002], sim_ddr_stim[18'h01001], sim_ddr_stim[18'h01000]} = 32'h4E31_5047;
+            {sim_ddr_stim[18'h01007], sim_ddr_stim[18'h01006], sim_ddr_stim[18'h01005], sim_ddr_stim[18'h01004]} = 32'd2;
+            {sim_ddr_stim[18'h0100B], sim_ddr_stim[18'h0100A], sim_ddr_stim[18'h01009], sim_ddr_stim[18'h01008]} = 32'h0000_2000;
+            {sim_ddr_stim[18'h0100F], sim_ddr_stim[18'h0100E], sim_ddr_stim[18'h0100D], sim_ddr_stim[18'h0100C]} = 32'd2;
+            {sim_ddr_stim[18'h01015], sim_ddr_stim[18'h01014]} = 16'd2; // dma_cnt = 2 (`OP22 -> X0`, then `OP5` reading `X0`!)
+
+            // Record 0 at `0x2000`: 64B `OP22` targeting `X0` (`grp=2, wg=4'b0100, dst_sram=0x0100`) AND DDR NV12 (`0x27000`)
+            //   cfg16 = UnifiedSphere(2) | Equidistant(1<<3) | wr_onchip(1<<13) | wr_ddr(1<<14) | wrap_x(1<<15) = 16'hE00A
+            //   flags = (16'hE00A << 2) | (1 << 18) | 2 = 32'h0007_802A
+            {sim_ddr_stim[18'h02007], sim_ddr_stim[18'h02006], sim_ddr_stim[18'h02005], sim_ddr_stim[18'h02004]} = 32'h0240_0000;
+            {sim_ddr_stim[18'h0200B], sim_ddr_stim[18'h0200A], sim_ddr_stim[18'h02009], sim_ddr_stim[18'h02008]} = 32'd22;
+            {sim_ddr_stim[18'h0200F], sim_ddr_stim[18'h0200E], sim_ddr_stim[18'h0200D], sim_ddr_stim[18'h0200C]} = 32'h0007_802A;
+            {sim_ddr_stim[18'h02013], sim_ddr_stim[18'h02012], sim_ddr_stim[18'h02011], sim_ddr_stim[18'h02010]} = 32'h0001_0000;
+            {sim_ddr_stim[18'h02017], sim_ddr_stim[18'h02016], sim_ddr_stim[18'h02015], sim_ddr_stim[18'h02014]} = 32'h0000_0100;
+            {sim_ddr_stim[18'h0201B], sim_ddr_stim[18'h0201A], sim_ddr_stim[18'h02019], sim_ddr_stim[18'h02018]} = 32'h0002_7000;
+            {sim_ddr_stim[18'h0201F], sim_ddr_stim[18'h0201E], sim_ddr_stim[18'h0201D], sim_ddr_stim[18'h0201C]} = {16'd8, 16'd64};
+            {sim_ddr_stim[18'h02023], sim_ddr_stim[18'h02022], sim_ddr_stim[18'h02021], sim_ddr_stim[18'h02020]} = {16'd4, 16'd16};
+            {sim_ddr_stim[18'h02027], sim_ddr_stim[18'h02026], sim_ddr_stim[18'h02025], sim_ddr_stim[18'h02024]} = 32'd64;
+            {sim_ddr_stim[18'h0202F], sim_ddr_stim[18'h0202E], sim_ddr_stim[18'h0202D], sim_ddr_stim[18'h0202C]} = 32'h0000_4000;
+            {sim_ddr_stim[18'h02037], sim_ddr_stim[18'h02036], sim_ddr_stim[18'h02035], sim_ddr_stim[18'h02034]} = 32'h0001_0000;
+
+            // Record 1 at `0x2040`: 64B `OP5` reading `X0` (`grp=2, rg=4'b0100, src_sram=0x0100, bytes=16`)!
+            {sim_ddr_stim[18'h02047], sim_ddr_stim[18'h02046], sim_ddr_stim[18'h02045], sim_ddr_stim[18'h02044]} = 32'h0204_0000;
+            {sim_ddr_stim[18'h0204B], sim_ddr_stim[18'h0204A], sim_ddr_stim[18'h02049], sim_ddr_stim[18'h02048]} = 32'd5;
+            {sim_ddr_stim[18'h0204F], sim_ddr_stim[18'h0204E], sim_ddr_stim[18'h0204D], sim_ddr_stim[18'h0204C]} = 32'd2;
+            {sim_ddr_stim[18'h02053], sim_ddr_stim[18'h02052], sim_ddr_stim[18'h02051], sim_ddr_stim[18'h02050]} = 32'h0000_3800;
+            {sim_ddr_stim[18'h02057], sim_ddr_stim[18'h02056], sim_ddr_stim[18'h02055], sim_ddr_stim[18'h02054]} = 32'h0000_0100;
+            {sim_ddr_stim[18'h0205B], sim_ddr_stim[18'h0205A], sim_ddr_stim[18'h02059], sim_ddr_stim[18'h02058]} = 32'd16;
+
+            axil_write32(12'h030, 32'h0000_1000);
+            axil_write32(12'h034, 32'd1);
+            axil_write32(12'h038, 32'h0000_2201);
+            axil_write32(12'h000, 32'd1); // START
+
+            poll_c0 = 0;
+            mmio_st = 32'd0;
+            while (!mmio_st[1] && !mmio_st[2] && (poll_c0 < 4000)) begin
+                repeat (16) @(posedge clk);
+                axil_read32(12'h004, mmio_st);
+                poll_c0 = poll_c0 + 1;
+            end
+            if (!mmio_st[1] || mmio_st[2]) begin
+                $fatal(1, "[FAIL] Test 8a: Core 0 Wire-ABI OP22->OP5 did not complete cleanly (status_reg=0x%08x)!", mmio_st);
+            end
+            axil_read32(12'h008, mmio_tag);
+            axil_read32(12'h00C, mmio_done_st);
+            if ((mmio_tag[15:0] !== 16'h2201) || (mmio_done_st !== 32'd0)) begin
+                $fatal(1, "[FAIL] Test 8a: Core 0 Wire-ABI OP22->OP5 tag=0x%04x done_status=0x%08x!", mmio_tag[15:0], mmio_done_st);
+            end
+            axil_write32(12'h000, 32'd2); // ACK
+
+            if (dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.cfg_dist_e_q14 !== 16'sd0) begin
+                $fatal(1, "[FAIL] Test 8a: Expected UnifiedSphere dewarp xi=0, got %0d!",
+                       dut.u_opennpu_subsystem_core.u_unified_dma_gridsample.u_pano_proj_2d.cfg_dist_e_q14);
+            end
+            if (!spy_c0_op5_seen || (spy_c0_op5_wdata[23:0] == 24'd0) || (spy_c0_op5_wdata[55:32] == 24'd0)) begin
+                $fatal(1, "[FAIL] Test 8a: Wire-ABI OP22->X0 scratchpad contents were NOT visible to subsequent OP5 (got 0x%032x)!",
+                       spy_c0_op5_wdata);
+            end
+            for (idx = 0; idx < 96; idx = idx + 1) begin
+                if (!sim_ddr_wr_v[18'h27000 + 18'(idx)]) begin
+                    $fatal(1, "[FAIL] Test 8a: Wire-ABI OP22 16x4 NV12 byte [%0d] unwritten!", idx);
+                end
+            end
+            if (sim_ddr_wr_v[18'h27000 + 18'd96] || (read_sim_ddr(18'h27000 + 18'd96) !== 8'hC3)) begin
+                $fatal(1, "[FAIL] Test 8a: Wire-ABI OP22 16x4 NV12 overrun at byte 96!");
+            end
+
+            // Test 8b: Dynamic calibration `cal_src_off = 0x8000_0000` OOB fail-closed guard (`done_status = 0x1001`)!
+            for (idx = 0; idx < 64; idx = idx + 1) sim_ddr_stim[18'h09000 + 18'(idx)] = 8'd0;
+            {sim_ddr_stim[18'h09037], sim_ddr_stim[18'h09036], sim_ddr_stim[18'h09035], sim_ddr_stim[18'h09034]} = 32'h8000_0000;
+            {sim_ddr_stim[18'h0100F], sim_ddr_stim[18'h0100E], sim_ddr_stim[18'h0100D], sim_ddr_stim[18'h0100C]} = 32'd1;
+            {sim_ddr_stim[18'h01015], sim_ddr_stim[18'h01014]} = 16'd1;
+            {sim_ddr_stim[18'h0202B], sim_ddr_stim[18'h0202A], sim_ddr_stim[18'h02029], sim_ddr_stim[18'h02028]} = 32'h0000_9000;
+
+            axil_write32(12'h038, 32'h0000_2202);
+            axil_write32(12'h000, 32'd1);
+            poll_c0 = 0;
+            mmio_st = 32'd0;
+            while (!mmio_st[1] && !mmio_st[2] && (poll_c0 < 4000)) begin
+                repeat (16) @(posedge clk);
+                axil_read32(12'h004, mmio_st);
+                poll_c0 = poll_c0 + 1;
+            end
+            axil_read32(12'h00C, mmio_done_st);
+            if (!mmio_st[1] || (mmio_done_st !== 32'h0000_1001)) begin
+                $fatal(1, "[FAIL] Test 8b: Dynamic cal_src_off=0x80000000 expected fail-closed 0x1001, got 0x%08x!", mmio_done_st);
+            end
+            axil_write32(12'h000, 32'd2);
+        end
+        $display("[PASS] Test 8: Wire-ABI OP22->X0->OP5 Scratchpad Handoff, xi=0.0 Dewarp & Dynamic cal_src_off Guard OK");
+        $fflush();
+
+        // =====================================================================
+        // Test 9: 2D Vertical `[3,1]/4` Chroma Phase Alignment + 16B-Unaligned
+        //         (`+0x10`) `16x16` Coarse Mesh + Cross-Stack Bit-Exact CRC-32
+        // =====================================================================
+        begin : test9_vert_chroma_and_crc32
+            integer node_lut [0:15];
+            integer mx_n, my_n;
+            reg signed [31:0] u_n, v_n;
+            integer m_off;
+            node_lut[0]  = -128; node_lut[1]  = 9;    node_lut[2]  = 145;  node_lut[3]  = 282;
+            node_lut[4]  = 418;  node_lut[5]  = 555;  node_lut[6]  = 691;  node_lut[7]  = 828;
+            node_lut[8]  = 964;  node_lut[9]  = 1101; node_lut[10] = 1237; node_lut[11] = 1374;
+            node_lut[12] = 1510; node_lut[13] = 1647; node_lut[14] = 1783; node_lut[15] = 1920;
+
+            // Source 8x8 NV12 at 0x01_0001_8000 (`off = 0x18000`):
+            // Uniform Y = 128, V = 128, and vertically stepped UV rows `U = [112, 144, 144, 112]`
+            for (idx = 0; idx < 64; idx = idx + 1) sim_ddr_stim[18'h18000 + 18'(idx)] = 8'd128;
+            for (r_i = 0; r_i < 4; r_i = r_i + 1) begin
+                for (c_i = 0; c_i < 4; c_i = c_i + 1) begin
+                    sim_ddr_stim[18'h18040 + 18'(r_i * 8 + c_i * 2)]     = ((r_i == 1) || (r_i == 2)) ? 8'd144 : 8'd112;
+                    sim_ddr_stim[18'h18040 + 18'(r_i * 8 + c_i * 2 + 1)] = 8'd128;
+                end
+            end
+
+            // 16B-unaligned (`bit[4] == 1`) 2048B Coarse Control-Mesh at `0x01_0000_A010` (`off = 0x0A010`)
+            // Surround `[0x0A000..0x0A00F]` and `[0x0A810..0x0A81F]` with `8'hEE` sentinels!
+            for (idx = 0; idx < 16; idx = idx + 1) begin
+                sim_ddr_stim[18'h0A000 + 18'(idx)] = 8'hEE;
+                sim_ddr_stim[18'h0A810 + 18'(idx)] = 8'hEE;
+            end
+            for (my_n = 0; my_n < 16; my_n = my_n + 1) begin
+                for (mx_n = 0; mx_n < 16; mx_n = mx_n + 1) begin
+                    u_n   = node_lut[mx_n];
+                    v_n   = node_lut[my_n];
+                    m_off = 40976 + ((my_n * 16 + mx_n) * 8); // 0x0A010 (16B-unaligned!)
+                    {sim_ddr_stim[m_off + 3], sim_ddr_stim[m_off + 2], sim_ddr_stim[m_off + 1], sim_ddr_stim[m_off + 0]} = u_n;
+                    {sim_ddr_stim[m_off + 7], sim_ddr_stim[m_off + 6], sim_ddr_stim[m_off + 5], sim_ddr_stim[m_off + 4]} = v_n;
+                end
+            end
+
+            // tgt=3(COARSE_MESH), lens=2(EXT_SLOT), sfmt=0(BT601), dfmt=0(RGB8), wr_onchip=1, wr_ddr=1 => 16'h6013
+            submit_sqe_and_wait_cqe(
+                {32'd8,
+                 {8'd0, 16'd8, 8'h01},
+                 32'h0000_A010,
+                 {16'd8192, 16'd0},
+                 {16'd0,    16'd0},
+                 {16'd16384, 16'd8},
+                 {8'd0, 16'd8, 8'h01},
+                 32'h0002_8000,
+                 {12'd0, 4'd1, 16'd1},
+                 {16'd8, 16'd8},
+                 {24'h003000, 8'h01},
+                 32'h0001_8000,
+                 32'd0, 32'd0,
+                 {16'h6013, 8'd0, 8'd0},
+                 {16'hCA09, 8'd0, 8'd4}},
+                16'hCA09, 8'd0, cqe_got
+            );
+
+            // Verify vertical `[3, 1]/4` phase-aligned RGB8 blue channel across rows y=0..3:
+            //   y=0: U_al=112 -> B=98;  y=1: U_al=120 -> B=114;
+            //   y=2: U_al=136 -> B=147 (horizontal-only U=144 would emit B=163!);  y=3: U_al=144 -> B=163
+            if ((spy_l2[14'h3000 + 14'd2]  !== 8'd98)  ||
+                (spy_l2[14'h3000 + 14'd34] !== 8'd114) ||
+                (spy_l2[14'h3000 + 14'd66] !== 8'd147) ||
+                (spy_l2[14'h3000 + 14'd98] !== 8'd163)) begin
+                $fatal(1, "[FAIL] Test 9: Vertical [3,1]/4 chroma phase alignment mismatch: B(y=0..3)=(%0d,%0d,%0d,%0d) expected (98,114,147,163)!",
+                       spy_l2[14'h3000 + 14'd2], spy_l2[14'h3000 + 14'd34],
+                       spy_l2[14'h3000 + 14'd66], spy_l2[14'h3000 + 14'd98]);
+            end
+
+            // Verify cross-stack bit-exact IEEE 802.3 CRC-32 (`0x2D8C54C2`) in CQE.w[6]!
+            if (cqe_got[32*6 +: 32] !== 32'h2D8C_54C2) begin
+                $fatal(1, "[FAIL] Test 9: CQE.w[6] bring-up CRC-32 got 0x%08x, expected 0x2D8C54C2!",
+                       cqe_got[32*6 +: 32]);
+            end
+        end
+        $display("[PASS] Test 9: 2D Vertical [3,1]/4 Chroma Phase Alignment + 16B-Unaligned Mesh + CRC-32 0x2D8C54C2 OK");
 
         $finish;
     end

@@ -5,7 +5,8 @@ module opennpu_core #(
     parameter integer IMEM_DEPTH         = 256,
     parameter integer N_AXI_RD_PORTS     = 6,
     parameter integer ENABLE_M1_FOLD     = 1,
-    parameter bit     UNIFIED_SINGLE_CLK = 1'b1
+    parameter bit     UNIFIED_SINGLE_CLK = 1'b1,
+    parameter integer ENABLE_ASIC_EXT    = 0
 ) (
     input wire clk, mat_clk, rst_n,
     input wire [11:0] s_axi_awaddr, s_axi_araddr,
@@ -33,7 +34,18 @@ module opennpu_core #(
     output wire [63:0] wstrb_axi,
     input wire [3:0] awready, wready, bvalid,
     input wire [7:0] bresp,
-    input wire [15:0] bid
+    input wire [15:0] bid,
+    // Optional ASIC Panoramic Projection (`OP22`) Wire-ABI Forwarding & Scratchpad Write Port
+    output wire         ext_pano_cmd_valid,
+    input  wire         ext_pano_cmd_ready  = 1'b0,
+    output wire [447:0] ext_pano_cmd_payload,
+    input  wire         ext_pano_done_valid = 1'b0,
+    input  wire         ext_pano_done_error = 1'b0,
+    output wire         ext_pano_done_ready,
+    input  wire         ext_pano_wr_valid   = 1'b0,
+    output wire         ext_pano_wr_ready,
+    input  wire [23:0]  ext_pano_wr_addr    = 24'd0,
+    input  wire [255:0] ext_pano_wr_data    = 256'd0
 );
     wire task_valid, task_ready, busy, done_valid, done_ready, fatal;
     wire [31:0] task_table_address, task_page_count, pages_completed, page_index, program_writes;
@@ -46,7 +58,7 @@ module opennpu_core #(
     wire [1343:0] launch_payload;
     wire [4:0] launch_softmax_check;
     wire [10:0] launch_comp_op;
-    wire [6:0] launch_dma_flags;
+    wire [7:0] launch_dma_flags;
     wire [2:0] diag_bad_wait;
     wire task_start = task_valid && task_ready;
     reg  [31:0] first_err_diag;
@@ -415,6 +427,63 @@ module opennpu_core #(
     wire dma_store   = launch_dma_flags[1];
     wire dma_indexed = launch_dma_flags[2];
     wire dma_dpb1    = launch_dma_flags[3];
+    wire dma_op22    = launch_dma_flags[7];
+    reg         op22_busy, op22_wr_oc_q, op22_pend_lo, op22_pend_hi;
+    reg  [1:0]  op22_group_q;
+    reg  [2:0]  op22_sb0_q, op22_sb1_q;
+    reg  [12:0] op22_srow0_q, op22_srow1_q;
+    reg  [127:0] op22_d0_q, op22_d1_q;
+    wire [1:0]  op22_cmd_group = dma_arg[1][1:0];
+    wire        op22_cmd_wr_oc = dma_arg[1][15];
+    wire        op22_lease_ok  = !op22_cmd_wr_oc || (
+                                   launch_write_groups[{2'd2, op22_cmd_group}] &&
+                                   (write_owner[{op22_cmd_group, 1'b0} +: 2] == 2'd2) &&
+                                   !scheduled_write_lease[op22_cmd_group]);
+    wire [3:0]  op22_lock_mask = (op22_busy && op22_wr_oc_q) ? (4'b0001 << op22_group_q) : 4'b0000;
+    wire        op22_active    = dma_op22 || op22_busy;
+    wire        unused_op22_wr_bits = &{1'b0, ext_pano_wr_addr[23:20], ext_pano_wr_addr[3:0]};
+    assign ext_pano_cmd_valid   = launch_valid[2] && dma_op22 && !op22_busy && op22_lease_ok;
+    assign ext_pano_cmd_payload = launch_payload[1343:896];
+    assign ext_pano_wr_ready    = op22_busy && op22_wr_oc_q && !op22_pend_lo && !op22_pend_hi && !unused_op22_wr_bits;
+    assign ext_pano_done_ready  = complete_ready[2] && op22_busy && !op22_pend_lo && !op22_pend_hi;
+    wire [15:0] op22_in_w0 = ext_pano_wr_addr[19:4];
+    wire [15:0] op22_in_w1 = op22_in_w0 + 16'd1;
+    always @(posedge clk) begin
+        if (!rst_n || task_start) begin
+            op22_busy    <= 1'b0;
+            op22_wr_oc_q <= 1'b0;
+            op22_group_q <= 2'd0;
+            op22_pend_lo <= 1'b0;
+            op22_pend_hi <= 1'b0;
+            op22_sb0_q   <= 3'd0;
+            op22_sb1_q   <= 3'd0;
+            op22_srow0_q <= 13'd0;
+            op22_srow1_q <= 13'd0;
+            op22_d0_q    <= 128'd0;
+            op22_d1_q    <= 128'd0;
+        end else begin
+            if (ext_pano_cmd_valid && ext_pano_cmd_ready) begin
+                op22_busy    <= 1'b1;
+                op22_wr_oc_q <= op22_cmd_wr_oc;
+                op22_group_q <= op22_cmd_group;
+            end else if (ext_pano_done_valid && ext_pano_done_ready) begin
+                op22_busy    <= 1'b0;
+                op22_wr_oc_q <= 1'b0;
+            end
+            if (op22_pend_lo && dma_wr[{op22_group_q, op22_sb0_q}]) op22_pend_lo <= 1'b0;
+            if (op22_pend_hi && dma_wr[{op22_group_q, op22_sb1_q}]) op22_pend_hi <= 1'b0;
+            if (ext_pano_wr_valid && ext_pano_wr_ready) begin
+                op22_sb0_q   <= {op22_in_w0[2], op22_in_w0[1:0]};
+                op22_srow0_q <= op22_in_w0[15:3];
+                op22_d0_q    <= ext_pano_wr_data[127:0];
+                op22_sb1_q   <= {op22_in_w1[2], op22_in_w1[1:0]};
+                op22_srow1_q <= op22_in_w1[15:3];
+                op22_d1_q    <= ext_pano_wr_data[255:128];
+                op22_pend_lo <= 1'b1;
+                op22_pend_hi <= 1'b1;
+            end
+        end
+    end
     wire [1:0] index_group = {1'b1,dma_arg[1][2]};
     wire indexed_ready, indexed_valid, indexed_done, indexed_error, indexed_done_ready;
     wire op20_active = dma_op20 || op20_busy;
@@ -425,18 +494,48 @@ module opennpu_core #(
     wire [31:0] indexed_address;
     wire [3:0] indexed_rd_valid, indexed_rsp_ready;
     wire [55:0] indexed_rd_row;
-    assign launch_ready[2]   = dma_op20    ? op20_ready : dma_indexed ? indexed_ready : ordinary_ready;
-    assign complete_valid[2] = op20_active ? op20_done  : dma_indexed ? indexed_done  : ordinary_done;
-    assign complete_error[2] = op20_active ? op20_error : dma_indexed ? indexed_error : ordinary_error;
+    assign launch_ready[2]   = dma_op22    ? (!op22_busy && op22_lease_ok && ext_pano_cmd_ready)
+                             : dma_op20    ? op20_ready : dma_indexed ? indexed_ready : ordinary_ready;
+    assign complete_valid[2] = op22_active ? (op22_busy && ext_pano_done_valid && !op22_pend_lo && !op22_pend_hi)
+                             : op20_active ? op20_done  : dma_indexed ? indexed_done  : ordinary_done;
+    assign complete_error[2] = op22_active ? ext_pano_done_error
+                             : op20_active ? op20_error : dma_indexed ? indexed_error : ordinary_error;
     wire [1:0] store_group = dma_arg[1][1:0];
     wire [15:0] store_rd_ready, store_rsp_valid;
     wire [2047:0] store_rsp_data;
     wire [3:0] store_rd_valid, store_rsp_ready;
     wire [55:0] store_rd_row;
-    wire [31:0] dma_wv, dma_wr;
-    wire [8*13-1:0] dma_wsrow;
-    wire [1023:0] dma_wdata;
-    wire [127:0] dma_wstrb;
+    wire [31:0] dma_wv, dma_wr, dma_load_wv;
+    wire [8*13-1:0] dma_wsrow, dma_load_wsrow;
+    wire [1023:0] dma_wdata, dma_load_wdata;
+    wire [127:0] dma_wstrb, dma_load_wstrb;
+    reg  [7:0]      op22_sb_v;
+    reg  [8*13-1:0] op22_wsrow;
+    reg  [1023:0]   op22_wdata;
+    always @* begin
+        op22_sb_v  = 8'd0;
+        op22_wsrow = {(8*13){1'b0}};
+        op22_wdata = 1024'd0;
+        if (op22_pend_lo) begin
+            op22_sb_v[op22_sb0_q]               = 1'b1;
+            op22_wsrow[op22_sb0_q * 13 +: 13]   = op22_srow0_q;
+            op22_wdata[op22_sb0_q * 128 +: 128] = op22_d0_q;
+        end
+        if (op22_pend_hi) begin
+            op22_sb_v[op22_sb1_q]               = 1'b1;
+            op22_wsrow[op22_sb1_q * 13 +: 13]   = op22_srow1_q;
+            op22_wdata[op22_sb1_q * 128 +: 128] = op22_d1_q;
+        end
+    end
+    wire use_op22_dma_wr = op22_busy && op22_wr_oc_q;
+    for (genvar g_dm = 0; g_dm < 4; g_dm++) begin : mux_op22_dma_wv
+        assign dma_wv[8*g_dm +: 8] = use_op22_dma_wr
+                                   ? ((op22_group_q == 2'(g_dm)) ? op22_sb_v : 8'd0)
+                                   : dma_load_wv[8*g_dm +: 8];
+    end
+    assign dma_wsrow = use_op22_dma_wr ? op22_wsrow : dma_load_wsrow;
+    assign dma_wdata = use_op22_dma_wr ? op22_wdata : dma_load_wdata;
+    assign dma_wstrb = use_op22_dma_wr ? {128{1'b1}} : dma_load_wstrb;
     wire [N_AXI_RD_PORTS*32-1:0] load_araddr;
     wire [N_AXI_RD_PORTS*8-1:0]  load_arlen;
     wire [N_AXI_RD_PORTS-1:0]    load_arvalid, load_rready;
@@ -473,7 +572,8 @@ module opennpu_core #(
     opennpu_task_control #(
         .MAX_BURST_BEATS(MAX_BURST_BEATS),
         .STRIP_LEGACY(STRIP_LEGACY),
-        .IMEM_DEPTH(IMEM_DEPTH)
+        .IMEM_DEPTH(IMEM_DEPTH),
+        .ENABLE_ASIC_EXT(ENABLE_ASIC_EXT)
     ) task_runner(
         .clk, .rst_n, .task_valid, .task_ready, .task_table_address, .task_page_count, .task_tag,
         .busy, .done_valid, .done_ready, .done_tag, .done_status, .fatal,
@@ -541,14 +641,14 @@ module opennpu_core #(
     assign bready    = {sp_bready[3:1],     store_pipe_busy ? sp_bready[0]     : leg_bready[0]};
 
     opennpu_dma_rows dma_rows (
-        .clk, .rst_n, .cmd_valid(launch_valid[2] && !dma_op20 && !dma_indexed && !dma_fast_bypass), .cmd_ready(dma_rows_ready),
+        .clk, .rst_n, .cmd_valid(launch_valid[2] && !dma_op20 && !dma_op22 && !dma_indexed && !dma_fast_bypass), .cmd_ready(dma_rows_ready),
         .cmd_rows(dma_dpb1 ? 16'd0 : dma_arg[5][15:0]), .cmd_ddr(dma_arg[2]), .cmd_sram(dma_arg[3]),
         .ddr_pitch(dma_arg[6][19:0]), .sram_pitch(dma_arg[7][19:0]),
         .row_valid(dma_row_valid), .row_ready(dma_store ? store_ready : dma_ready),
         .row_ddr(dma_row_ddr), .row_sram(dma_row_sram),
         .row_done(dma_store ? store_done : load_done), .row_error(dma_store ? store_error : load_error),
         .row_done_ready(dma_row_done_ready), .done_valid(dma_rows_done),
-        .done_error(dma_rows_error), .done_ready(complete_ready[2] && !op20_active && !dma_indexed && !dma_fast_bypass && !store_pipe_busy));
+        .done_error(dma_rows_error), .done_ready(complete_ready[2] && !op20_active && !op22_active && !dma_indexed && !dma_fast_bypass && !store_pipe_busy));
     opennpu_indexed_load indexed_loader (
         .clk, .rst_n, .cmd_valid(launch_valid[2] && dma_indexed), .cmd_ready(indexed_ready),
         .table_base(dma_arg[2]), .table_rows(dma_arg[5][15:0]),
@@ -601,15 +701,15 @@ module opennpu_core #(
         .cmd_win_pad_top(op4_win_en ? dma_arg[11][31:28] : 4'd0),
         .cmd_win_oy_sram(op4_win_en ? dma_arg[12][19:0] : 20'd0),
         .cmd_win_pad_cfg(op4_win_en ? dma_arg[13] : 32'd0),
-        .group_write_owner(write_owner), .lease_valid(scheduled_write_lease), .lease_ready(),
+        .group_write_owner(write_owner), .lease_valid(scheduled_write_lease & ~op22_lock_mask), .lease_ready(),
         .group_lease_valid(write_lease), .group_lease_ready(write_lease_ready),
         .done_valid(load_done), .done_error(load_error),
         .done_ready(dma_indexed ? indexed_done_ready : op4_fast_rows ? complete_ready[2] : (dma_row_done_ready && !dma_store)),
         .fatal(engine_fatal[2]), .done_group(), .araddr(load_araddr), .arlen(load_arlen), .arvalid(load_arvalid),
         .arready(arready & {N_AXI_RD_PORTS{!fetch_owner && !op20_active}}),
         .rdata(hp_data), .rresp, .rid, .rlast, .rvalid(rvalid & {N_AXI_RD_PORTS{!fetch_owner && !op20_active}}), .rready(load_rready),
-        .dma_wr_valid(dma_wv), .dma_wr_ready(dma_wr), .dma_wr_srow(dma_wsrow),
-        .dma_wr_data(dma_wdata), .dma_wr_strb(dma_wstrb));
+        .dma_wr_valid(dma_load_wv), .dma_wr_ready(dma_wr), .dma_wr_srow(dma_load_wsrow),
+        .dma_wr_data(dma_load_wdata), .dma_wr_strb(dma_load_wstrb));
     // No response can precede the first accepted descriptor. All overlapping
     // OP5s hold the same lease. Local selectors keep the wide return mux
     // independent of the dispatcher's next offered payload.
@@ -734,7 +834,7 @@ module opennpu_core #(
                                    (bvalid[2] && bready[2] && ((bresp[5:4] != 2'b00) || (bid[11:8]  != 4'd0))),
                                    (bvalid[1] && bready[1] && ((bresp[3:2] != 2'b00) || (bid[7:4]   != 4'd0))),
                                    (bvalid[0] && bready[0] && ((bresp[1:0] != 2'b00) || (bid[3:0]   != 4'd0)))};
-    wire [7:0] diag_dma_flags  = {op20_active && op20_done && op20_error,
+    wire [7:0] diag_dma_flags  = {(op20_active && op20_done && op20_error) || (op22_active && ext_pano_done_valid && ext_pano_done_error),
                                   load_done && load_error,
                                   store_pipe_busy && store_pipe_done && store_pipe_error,
                                   store_done && store_error,
@@ -771,7 +871,8 @@ module opennpu_core #(
         assert (!(op20_fire_dbg && op21_fire_dbg))
             else $fatal(1, "opennpu_core: simultaneous OP20 and OP21 admission!");
         if (task_start) begin
-            assert (!busy && !done_valid && !op20_busy && !vpu_busy && !store_pipe_busy && !fatal &&
+            assert (!busy && !done_valid && !op20_busy && !op22_busy && !op22_pend_lo && !op22_pend_hi &&
+                    !vpu_busy && !store_pipe_busy && !fatal &&
                     (launch_valid == 3'b0) && (complete_valid == 3'b0) &&
                     (dma.state == 3'd0) && dma.wr_skid_all_empty && !dma.reader.busy &&
                     (dma.reader.fast_pipe.inflight_cmds == 3'd0) && !dma.reader.win_busy &&

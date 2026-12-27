@@ -2,8 +2,9 @@
 module opennpu_task_control #(
     parameter integer MAX_BURST_BEATS = 128,
     parameter logic [32:0] DDR_LIMIT  = 33'h080000000,
-    parameter integer STRIP_LEGACY = 1,
-    parameter integer IMEM_DEPTH      = 256
+    parameter integer STRIP_LEGACY    = 1,
+    parameter integer IMEM_DEPTH      = 256,
+    parameter integer ENABLE_ASIC_EXT = 0
 ) (
     input  wire         clk, rst_n, task_valid,
     output wire         task_ready,
@@ -37,7 +38,7 @@ module opennpu_task_control #(
     output wire [1343:0] launch_payload,
     output wire [4:0]   launch_softmax_check,
     output wire [10:0]  launch_comp_op,
-    output wire [6:0]   launch_dma_flags,
+    output wire [7:0]   launch_dma_flags,
     output wire [11:0]  launch_read_groups, launch_write_groups,
     input  wire [2:0]   complete_valid, complete_error, engine_fatal,
     output wire [2:0]   complete_ready,
@@ -77,7 +78,8 @@ module opennpu_task_control #(
         .MAX_BURST_BEATS(MAX_BURST_BEATS),
         .DDR_LIMIT(DDR_LIMIT),
         .STRIP_LEGACY(STRIP_LEGACY),
-        .IMEM_DEPTH(IMEM_DEPTH)
+        .IMEM_DEPTH(IMEM_DEPTH),
+        .ENABLE_ASIC_EXT(ENABLE_ASIC_EXT)
     ) control (
         .clk, .rst_n, .cmd_valid(child_cmd_valid), .cmd_ready(child_cmd_ready),
         .cmd_addr(child_cmd_addr), .cmd_counts(child_cmd_counts), .cmd_physical_beats(child_physical_beats),

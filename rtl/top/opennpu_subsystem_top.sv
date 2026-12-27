@@ -331,26 +331,37 @@ module opennpu_subsystem_top #(
     wire [21:0]  l2_dma_a;
     wire [255:0] l2_dma_wd, l2_dma_rd;
 
+    wire [3:0]   c0_fetch_arv, c0_fetch_arr, c0_fetch_rv, c0_fetch_rr, c0_fetch_rlast;
+    wire [127:0] c0_fetch_ara;
+    wire [31:0]  c0_fetch_arl;
+    wire [511:0] c0_fetch_rd;
+    wire [7:0]   c0_fetch_rresp;
+    wire         c0_pano_cmd_v, c0_pano_cmd_r, c0_pano_done_v, c0_pano_done_err, c0_pano_done_r;
+    wire [447:0] c0_pano_cmd_p;
+    wire         c0_pano_wr_v, c0_pano_wr_r;
+    wire [23:0]  c0_pano_wr_a;
+    wire [255:0] c0_pano_wr_d;
+
     opennpu_axi4_unified_dma #(
         .AXI_DATA_W (AXI_DATA_W),
         .PA_W       (PA_W)
     ) u_unified_dma_gridsample (
-        .clk                 (sys_clk),
-        .rst_n               (sys_rst_n),
-        .dft_scan_en         (dft_scan_en),
-        .dma_cmd_valid       (dma_cmd_v),
-        .dma_cmd_ready       (dma_cmd_r),
-        .dma_cmd_opcode      (dma_cmd_op),
-        .dma_cmd_xbar_route  (dma_cmd_route),
-        .dma_cmd_ddr_addr    (dma_cmd_ddr),
-        .dma_cmd_onchip_addr (dma_cmd_onchip),
-        .dma_cmd_byte_len    (dma_cmd_len),
-        .dma_cmd_img_h       (16'd48),  // Default RAFT 1/8 scale 384/8 = 48 (programmable via descriptor)
-        .dma_cmd_img_w       (16'd64),  // Default RAFT 1/8 scale 512/8 = 64
-        .dma_cmd_num_queries ((dma_cmd_len[15:0] != 16'd0) ? dma_cmd_len[15:0] : dma_cmd_len[31:16]),
-        .dma_cmd_row_pitch    (20'd1024),
-        .dma_cmd_grid_addr    (dma_cmd_onchip),
-        .dma_cmd_clamp_mode   (1'b0),
+        .clk                    (sys_clk),
+        .rst_n                  (sys_rst_n),
+        .dft_scan_en            (dft_scan_en),
+        .dma_cmd_valid          (dma_cmd_v),
+        .dma_cmd_ready          (dma_cmd_r),
+        .dma_cmd_opcode         (dma_cmd_op),
+        .dma_cmd_xbar_route     (dma_cmd_route),
+        .dma_cmd_ddr_addr       (dma_cmd_ddr),
+        .dma_cmd_onchip_addr    (dma_cmd_onchip),
+        .dma_cmd_byte_len       (dma_cmd_len),
+        .dma_cmd_img_h          (16'd48),  // Default RAFT 1/8 scale 384/8 = 48 (programmable via descriptor)
+        .dma_cmd_img_w          (16'd64),  // Default RAFT 1/8 scale 512/8 = 64
+        .dma_cmd_num_queries    ((dma_cmd_len[15:0] != 16'd0) ? dma_cmd_len[15:0] : dma_cmd_len[31:16]),
+        .dma_cmd_row_pitch      (20'd1024),
+        .dma_cmd_grid_addr      (dma_cmd_onchip),
+        .dma_cmd_clamp_mode     (1'b0),
         .dma_cmd_pano_cfg       (dma_pano_cfg),
         .dma_cmd_pano_views     (cq_pano_ext_v ? cq_pano_views   : pano_num_views),
         .dma_cmd_pano_src_h     (cq_pano_ext_v ? cq_pano_src_h   : pano_src_h),
@@ -359,8 +370,27 @@ module opennpu_subsystem_top #(
         .dma_cmd_pano_dst_pitch (cq_pano_ext_v ? 20'd0           : pano_dst_pitch),
         .dma_cmd_dst_ddr_pa     (cq_pano_ext_v ? cq_pano_dst_pa  : pano_dst_ddr_pa),
         .dma_cmd_pano_calib_pa  (cq_pano_ext_v ? cq_pano_calib_pa: pano_calib_ddr_pa),
-        .dma_cmd_pano_dist_q14  (pano_sphere_dist_q14),
+        .dma_cmd_pano_dist_q14  (cq_pano_ext_v ? 16'd8192        : pano_sphere_dist_q14),
         .dma_cmd_imu_quat_q14   (pano_imu_quat_q14),
+        .core0_fetch_arvalid    (c0_fetch_arv),
+        .core0_fetch_arready    (c0_fetch_arr),
+        .core0_fetch_araddr     (c0_fetch_ara),
+        .core0_fetch_arlen      (c0_fetch_arl),
+        .core0_fetch_rvalid     (c0_fetch_rv),
+        .core0_fetch_rready     (c0_fetch_rr),
+        .core0_fetch_rdata      (c0_fetch_rd),
+        .core0_fetch_rlast      (c0_fetch_rlast),
+        .core0_fetch_rresp      (c0_fetch_rresp),
+        .core0_pano_cmd_valid   (c0_pano_cmd_v),
+        .core0_pano_cmd_ready   (c0_pano_cmd_r),
+        .core0_pano_cmd_payload (c0_pano_cmd_p),
+        .core0_pano_done_valid  (c0_pano_done_v),
+        .core0_pano_done_error  (c0_pano_done_err),
+        .core0_pano_done_ready  (c0_pano_done_r),
+        .core0_pano_wr_valid    (c0_pano_wr_v),
+        .core0_pano_wr_ready    (c0_pano_wr_r),
+        .core0_pano_wr_addr     (c0_pano_wr_a),
+        .core0_pano_wr_data     (c0_pano_wr_d),
         .dma_done_valid         (dma_done_v),
         .dma_done_ready         (dma_done_r),
         .dma_done_err           (dma_done_err),
@@ -549,10 +579,29 @@ module opennpu_subsystem_top #(
         .l2_req_wstrb         (c0_l2_ws),
         .l2_rsp_valid         (c0_l2_rsp_v),
         .l2_rsp_rdata         (c0_l2_rd),
-        .cfg_core_geom_mode   (cfg_core_geom_mode),
-        .cfg_prec_mode        (cfg_prec_mode),
-        .cfg_cluster_en_mask  ({CLUSTERS_PER_CORE{1'b1}}),
-        .mbist_en             (mbist_en),
+        .cfg_core_geom_mode    (cfg_core_geom_mode),
+        .cfg_prec_mode         (cfg_prec_mode),
+        .cfg_cluster_en_mask   ({CLUSTERS_PER_CORE{1'b1}}),
+        .core_fetch_arvalid    (c0_fetch_arv),
+        .core_fetch_arready    (c0_fetch_arr),
+        .core_fetch_araddr     (c0_fetch_ara),
+        .core_fetch_arlen      (c0_fetch_arl),
+        .core_fetch_rvalid     (c0_fetch_rv),
+        .core_fetch_rready     (c0_fetch_rr),
+        .core_fetch_rdata      (c0_fetch_rd),
+        .core_fetch_rlast      (c0_fetch_rlast),
+        .core_fetch_rresp      (c0_fetch_rresp),
+        .core_pano_cmd_valid   (c0_pano_cmd_v),
+        .core_pano_cmd_ready   (c0_pano_cmd_r),
+        .core_pano_cmd_payload (c0_pano_cmd_p),
+        .core_pano_done_valid  (c0_pano_done_v),
+        .core_pano_done_error  (c0_pano_done_err),
+        .core_pano_done_ready  (c0_pano_done_r),
+        .core_pano_wr_valid    (c0_pano_wr_v),
+        .core_pano_wr_ready    (c0_pano_wr_r),
+        .core_pano_wr_addr     (c0_pano_wr_a),
+        .core_pano_wr_data     (c0_pano_wr_d),
+        .mbist_en              (mbist_en),
         .mbist_wr_en          (mbist_en & mbist_we),
         .mbist_rd_en          (mbist_en & ~mbist_we),
         .mbist_addr           (mbist_addr[14:0]),
@@ -564,8 +613,13 @@ module opennpu_subsystem_top #(
     generate
         if (NUM_CORES > 1) begin : g_core1_pg_domain
             wire unused_c1_awr, unused_c1_wr, unused_c1_arr, unused_c1_bv, unused_c1_rv;
-            wire [1:0]  unused_c1_br, unused_c1_rr;
-            wire [31:0] unused_c1_rd;
+            wire [1:0]   unused_c1_br, unused_c1_rr;
+            wire [31:0]  unused_c1_rd;
+            wire [3:0]   unused_c1_farv, unused_c1_frr;
+            wire [127:0] unused_c1_fara;
+            wire [31:0]  unused_c1_farl;
+            wire         unused_c1_pcv, unused_c1_pdr, unused_c1_pwrr;
+            wire [447:0] unused_c1_pcp;
 
             opennpu_asic_core_1024 #(
                 .CORE_ID           (1),
@@ -618,10 +672,29 @@ module opennpu_subsystem_top #(
                 .l2_req_wstrb         (c1_l2_ws),
                 .l2_rsp_valid         (c1_l2_rsp_v),
                 .l2_rsp_rdata         (c1_l2_rd),
-                .cfg_core_geom_mode   (cfg_core_geom_mode),
-                .cfg_prec_mode        (cfg_prec_mode),
-                .cfg_cluster_en_mask  ({CLUSTERS_PER_CORE{~core1_iso_clamp_en}}),
-                .mbist_en             (mbist_en & ~core1_iso_clamp_en),
+                .cfg_core_geom_mode    (cfg_core_geom_mode),
+                .cfg_prec_mode         (cfg_prec_mode),
+                .cfg_cluster_en_mask   ({CLUSTERS_PER_CORE{~core1_iso_clamp_en}}),
+                .core_fetch_arvalid    (unused_c1_farv),
+                .core_fetch_arready    (4'b0000),
+                .core_fetch_araddr     (unused_c1_fara),
+                .core_fetch_arlen      (unused_c1_farl),
+                .core_fetch_rvalid     (4'b0000),
+                .core_fetch_rready     (unused_c1_frr),
+                .core_fetch_rdata      (512'd0),
+                .core_fetch_rlast      (4'b0000),
+                .core_fetch_rresp      (8'd0),
+                .core_pano_cmd_valid   (unused_c1_pcv),
+                .core_pano_cmd_ready   (1'b0),
+                .core_pano_cmd_payload (unused_c1_pcp),
+                .core_pano_done_valid  (1'b0),
+                .core_pano_done_error  (1'b0),
+                .core_pano_done_ready  (unused_c1_pdr),
+                .core_pano_wr_valid    (1'b0),
+                .core_pano_wr_ready    (unused_c1_pwrr),
+                .core_pano_wr_addr     (24'd0),
+                .core_pano_wr_data     (256'd0),
+                .mbist_en              (mbist_en & ~core1_iso_clamp_en),
                 .mbist_wr_en          (mbist_en & mbist_we),
                 .mbist_rd_en          (mbist_en & ~mbist_we),
                 .mbist_addr           (mbist_addr[14:0]),

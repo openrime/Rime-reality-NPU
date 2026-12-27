@@ -38,6 +38,10 @@ module tb_opennpu_top #(
     ) dut (
         .s_axi_awprot(3'd0), .s_axi_arprot(3'd0), .s_axi_wstrb(4'hf),
         .rresp({(N_RD_PORTS*2){1'b0}}), .rid({(N_RD_PORTS*4){1'b0}}), .bid(16'd0),
+        .ext_pano_cmd_valid(), .ext_pano_cmd_ready(1'b0), .ext_pano_cmd_payload(),
+        .ext_pano_done_valid(1'b0), .ext_pano_done_error(1'b0), .ext_pano_done_ready(),
+        .ext_pano_wr_valid(1'b0), .ext_pano_wr_ready(),
+        .ext_pano_wr_addr(24'd0), .ext_pano_wr_data(256'd0),
         .*);
 
     reg [127:0] memory[0:MEM_WORDS-1], expected[0:MEM_WORDS-1];

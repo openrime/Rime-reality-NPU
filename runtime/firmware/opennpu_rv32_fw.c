@@ -26,6 +26,7 @@ typedef struct opennpu_fw_hw_ops {
     int      (*high_prio_sqe_pending)(void *hw);
     uint32_t (*sample_next_token)(void *hw, uint32_t prev_tok);
     uint64_t (*read_cycle_counter)(void *hw);
+    uint32_t (*read_pano_crc32)(void *hw);
 } opennpu_fw_hw_ops_t;
 
 static void fw_pack_cmdq_dispatch_cores(uint32_t out[4], uint8_t core_mask,
@@ -62,22 +63,6 @@ static void fw_pack_cmdq_pano_dma(uint32_t out[4], uint8_t route_mode,
     out[3] = (uint32_t)((src_nv12_pa >> 32) & 0xFFULL)
            | (((uint32_t)((pano_cfg16 >> 8) & 0xFFu)) << 8)
            | ((uint32_t)dst_h << 16);
-}
-
-/* Deterministic IEEE 802.3 CRC-32 helper for firmware reference bring-up receipt (`cqe->w[6]`) */
-static uint32_t fw_pano_bringup_crc32(const opennpu_umq_sqe_t *sqe)
-{
-    uint32_t crc = 0xFFFFFFFFu;
-    for (unsigned wi = 4u; wi <= 12u; ++wi) {
-        uint32_t v = sqe->w[wi];
-        for (unsigned bi = 0u; bi < 4u; ++bi) {
-            crc ^= (v >> (bi * 8u)) & 0xFFu;
-            for (unsigned k = 0u; k < 8u; ++k) {
-                crc = (crc & 1u) ? ((crc >> 1) ^ 0xEDB88320u) : (crc >> 1);
-            }
-        }
-    }
-    return ~crc;
 }
 
 static void fw_pack_cmdq_loop_begin(uint32_t out[4], uint16_t iters)
@@ -247,7 +232,6 @@ void opennpu_rv32_fw_process_sqe(const opennpu_umq_sqe_t *sqe,
             fw_pack_cmdq_pano_dma(desc, eff_route, pano_cfg16, ext_pa, l1_sram,
                                   (dst_w == 0u) ? 16u : dst_w, (dst_h == 0u) ? 8u : dst_h);
             ops->push_cmdq_128b(hw, desc);
-            pano_crc32 = fw_pano_bringup_crc32(sqe);
 
             if (raw_stages == 0u || c0_va == 0u) {
                 /* Standalone DDR NV12 Post-Silicon Bring-Up or Display-Only Projection */
@@ -275,6 +259,9 @@ void opennpu_rv32_fw_process_sqe(const opennpu_umq_sqe_t *sqe,
     ops->push_cmdq_128b(hw, desc);
     if (ops->wait_cmdq_barrier) {
         ops->wait_cmdq_barrier(hw);
+    }
+    if (job_type == OPENNPU_JOB_PANO_VISION && status == OPENNPU_CQE_STATUS_OK && ops->read_pano_crc32) {
+        pano_crc32 = ops->read_pano_crc32(hw);
     }
 
     uint64_t dt = (ops->read_cycle_counter ? ops->read_cycle_counter(hw) : (t0 + 64ULL)) - t0;

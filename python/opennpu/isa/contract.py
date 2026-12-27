@@ -1716,6 +1716,7 @@ def encode_op22_dma_pano_project(
     mcast_both: bool = False,
     calib_or_mesh_ddr_byte: int = 0,
     imu_quat_wxyz_q14: tuple[int, int, int, int] = (16384, 0, 0, 0),
+    sphere_dist_q14: int | None = None,
 ) -> tuple[int, ...]:
     """Encode a 64-byte (`14 x uint32`) `OP22 OP_DMA_PANO_PROJECT` descriptor (`Engine.DMA`).
 
@@ -1772,6 +1773,11 @@ def encode_op22_dma_pano_project(
     if len(imu_quat_wxyz_q14) != 4:
         raise ValueError('OP22 imu_quat_wxyz_q14 must be a 4-tuple (qw, qx, qy, qz) in signed Q2.14')
     qw, qx, qy, qz = (int(v) & 0xFFFF for v in imu_quat_wxyz_q14)
+    if sphere_dist_q14 is not None:
+        _check_range(sphere_dist_q14, -32768, 32767, 'sphere_dist_q14')
+        dist_w11 = (1 << 16) | (int(sphere_dist_q14) & 0xFFFF)
+    else:
+        dist_w11 = 0
 
     grp_idx = groups.index(dst_group) if write_onchip else 0
     flags = (
@@ -1796,7 +1802,7 @@ def encode_op22_dma_pano_project(
         calib_or_mesh_ddr_byte,
         imu_lo,
         imu_hi,
-        0, 0, 0,
+        dist_w11, 0, 0,
     )
 
 
@@ -1804,11 +1810,11 @@ def decode_op22_dma_pano_project(payload: tuple[int, ...]) -> dict[str, Any]:
     """Decode & validate a 14-word `OP22 OP_DMA_PANO_PROJECT` descriptor (`Engine.DMA`)."""
     if len(payload) != 14:
         raise ValueError(f'OP22 payload length must be 14, got {len(payload)}')
-    op, flags, src_base, dst_sram, dst_ddr, src_hw, dst_hw, pitch, calib_ddr, imu_lo, imu_hi, *tail = payload
+    op, flags, src_base, dst_sram, dst_ddr, src_hw, dst_hw, pitch, calib_ddr, imu_lo, imu_hi, dist_w11, *tail = payload
     if op != OP_DMA_PANO_PROJECT:
         raise ValueError(f'Expected OP22 ({OP_DMA_PANO_PROJECT}), got {op}')
-    if flags & ~PANO_VALID_FLAGS_MASK or any(w != 0 for w in tail):
-        raise ValueError(f'OP22 illegal reserved flags {flags:#x} or non-zero tail {tail}')
+    if (flags & ~PANO_VALID_FLAGS_MASK) or (dist_w11 >> 17) != 0 or any(w != 0 for w in tail):
+        raise ValueError(f'OP22 illegal reserved flags {flags:#x}, dist_w11={dist_w11:#x} or non-zero tail {tail}')
     cfg16 = (flags >> 2) & 0xFFFF
     cfg = unpack_pano_cfg16(cfg16)
     # Re-validate through pack_pano_cfg16 to enforce NV12-only & extension-slot invariants
@@ -1837,9 +1843,11 @@ def decode_op22_dma_pano_project(payload: tuple[int, ...]) -> dict[str, Any]:
     bpp = 8 if cfg['onchip_fmt'] == PANO_ONCHIP_NORM_Q88 else 4
     onchip_row_pitch = align(dst_w * bpp, 32)
     onchip_bytes = num_views * dst_h * onchip_row_pitch if cfg['write_onchip'] else 0
-    nv12_ddr_bytes = align(num_views * ((dst_h * dst_w * 3) // 2), 16) if cfg['write_ddr_nv12'] else 0
+    nv12_exact_bytes = num_views * ((dst_h * dst_w * 3) // 2) if cfg['write_ddr_nv12'] else 0
+    nv12_alloc_bytes = align(nv12_exact_bytes, 16) if cfg['write_ddr_nv12'] else 0
     nv12_src_rows = src_h + (src_h // 2)
     src_span_bytes = (nv12_src_rows - 1) * pitch + align(src_w, 16)
+    dist_present = bool(dist_w11 & (1 << 16))
     return {
         'op': op,
         'flags': flags,
@@ -1863,8 +1871,12 @@ def decode_op22_dma_pano_project(payload: tuple[int, ...]) -> dict[str, Any]:
             _s16(imu_hi & 0xFFFF),
             _s16((imu_hi >> 16) & 0xFFFF),
         ),
+        'sphere_dist_present': dist_present,
+        'sphere_dist_q14': _s16(dist_w11 & 0xFFFF) if dist_present else 8192,
+        'onchip_row_pitch_bytes': onchip_row_pitch,
         'onchip_out_bytes': onchip_bytes,
-        'nv12_ddr_out_bytes': nv12_ddr_bytes,
+        'nv12_ddr_out_bytes': nv12_exact_bytes,
+        'nv12_ddr_alloc_bytes': nv12_alloc_bytes,
         'nv12_src_span_bytes': src_span_bytes,
     }
 
