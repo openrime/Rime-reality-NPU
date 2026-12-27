@@ -519,10 +519,11 @@ module opennpu_pano_proj_2d #(
     wire [15:0] eff_sy = sy_lt0 ? 16'd0 : (sy_geH ? (cfg_sh - 16'd1) : 16'(cur_cy));
 
     // Next horizontal chroma sample index `eff_cx1` for MPEG-2/H.264 odd-luma-column phase alignment
-    wire [15:0] eff_cx0 = eff_sx >> 1;
-    wire [15:0] eff_cx1 = (({1'b0, eff_sx} + 17'd1) <= {1'b0, eye_xmax})
-                        ? 16'(({1'b0, eff_sx} + 17'd1) >> 1)
-                        : (eff_wrap_x ? 16'd0 : eff_cx0);
+    wire [15:0] eff_cx0   = eff_sx >> 1;
+    wire [16:0] eff_sx_p1 = {1'b0, eff_sx} + 17'd1;
+    wire [15:0] eff_cx1   = (eff_sx_p1 <= {1'b0, eye_xmax})
+                          ? eff_sx_p1[16:1]
+                          : (eff_wrap_x ? 16'd0 : eff_cx0);
 
     // Unified NV12 Source Addressing (supports separate per-eye buffer offset `cal_src_off[eye_pass]`
     // and 2D Horizontal + Vertical `[3, 1]/4` MPEG-2/H.264 chroma siting phase compensation)
@@ -656,24 +657,24 @@ module opennpu_pano_proj_2d #(
                 // Exact 64-bit UnifiedSphere inverse camera ray: eta = (xi + sqrt(1 + (1 - xi^2)*r^2)) / (1 + r^2)
                 r2_q14   = (mx_q14 * mx_q14 + my_q14 * my_q14) >>> 14;
                 disc_q14 = 64'sd16384 + (((64'sd16384 - ((64'(dist_e_q14_in) * 64'(dist_e_q14_in)) >>> 14)) * r2_q14) >>> 14);
-                sq_res   = (disc_q14 <= 64'sd0) ? 32'd0 : isqrt_u64(64'(disc_q14) << 14);
-                eta_q14  = ((64'(dist_e_q14_in) + 64'($signed({1'b0, sq_res}))) <<< 14) / (64'sd16384 + r2_q14);
+                sq_res   = (disc_q14 <= 64'sd0) ? 32'd0 : isqrt_u64($unsigned(disc_q14) << 14);
+                eta_q14  = ((64'(dist_e_q14_in) + $signed({32'd0, sq_res})) <<< 14) / (64'sd16384 + r2_q14);
                 p_rx     = (eta_q14 * mx_q14) >>> 14;
                 p_ry     = (eta_q14 * my_q14) >>> 14;
                 p_rz     = eta_q14 - 64'(dist_e_q14_in);
-                p_norm   = isqrt_u64(64'(p_rx * p_rx + p_ry * p_ry + p_rz * p_rz));
+                p_norm   = isqrt_u64($unsigned(p_rx * p_rx + p_ry * p_ry + p_rz * p_rz));
                 if (p_norm > 32'd0) begin
-                    lx_q14 = 16'((p_rx <<< 14) / 64'($signed({1'b0, p_norm})));
-                    ly_q14 = 16'((p_ry <<< 14) / 64'($signed({1'b0, p_norm})));
-                    lz_q14 = 16'((p_rz <<< 14) / 64'($signed({1'b0, p_norm})));
+                    lx_q14 = 16'((p_rx <<< 14) / $signed({32'd0, p_norm}));
+                    ly_q14 = 16'((p_ry <<< 14) / $signed({32'd0, p_norm}));
+                    lz_q14 = 16'((p_rz <<< 14) / $signed({32'd0, p_norm}));
                 end
             end else begin
                 // Unit-normalize 64-bit perspective vector `(mx_q14, my_q14, 16384)` before narrowing to Q2.14!
                 // Supports arbitrary non-square aspect ratios (e.g. 384x128) and wide FOVs (e.g. 150+ deg).
-                p_norm = isqrt_u64(64'd268435456 + 64'(mx_q14 * mx_q14) + 64'(my_q14 * my_q14));
-                lx_q14 = 16'((mx_q14 <<< 14) / 64'($signed({1'b0, p_norm})));
-                ly_q14 = 16'((my_q14 <<< 14) / 64'($signed({1'b0, p_norm})));
-                lz_q14 = 16'(64'sd268435456 / 64'($signed({1'b0, p_norm})));
+                p_norm = isqrt_u64(64'd268435456 + $unsigned(mx_q14 * mx_q14) + $unsigned(my_q14 * my_q14));
+                lx_q14 = 16'((mx_q14 <<< 14) / $signed({32'd0, p_norm}));
+                ly_q14 = 16'((my_q14 <<< 14) / $signed({32'd0, p_norm}));
+                lz_q14 = 16'(64'sd268435456 / $signed({32'd0, p_norm}));
             end
 
             if (views_in > 4'd1) begin
@@ -1258,18 +1259,18 @@ module opennpu_pano_proj_2d #(
                                     cfg_dist_e_q14 <= $signed(eff_calib_line256[239:224]);
                                 end
                                 // Fail-closed dynamic DDR bounds & writeback non-alias check on per-eye `cal_src_off`
-                                src_rows64 = 64'(cfg_sh) + 64'(cfg_sh >> 1);
-                                src_span64 = (src_rows64 - 64'd1) * 64'(cfg_spitch)
-                                           + 64'(({1'b0, cfg_sw} + 17'd15) & ~17'd15);
-                                eye_base64 = 64'(cfg_src_pa) + 64'(eff_calib_line256[191:160]);
+                                src_rows64 = {48'd0, cfg_sh} + {49'd0, cfg_sh[15:1]};
+                                src_span64 = (src_rows64 - 64'd1) * {44'd0, cfg_spitch}
+                                           + (({48'd0, cfg_sw} + 64'd15) & ~64'd15);
+                                eye_base64 = {{(64-PA_W){1'b0}}, cfg_src_pa} + {32'd0, eff_calib_line256[191:160]};
                                 eye_end64  = eye_base64 + src_span64;
-                                dst_span64 = (64'(cfg_views) - 64'd1) * ((64'(cfg_dh) * 64'(cfg_dpitch) * 64'd3) >> 1)
-                                           + ((64'(cfg_dh) + 64'(cfg_dh >> 1) - 64'd1) * 64'(cfg_dpitch))
-                                           + 64'(cfg_dw);
-                                dst_end64  = 64'(cfg_dst_ddr_pa) + dst_span64;
+                                dst_span64 = ({60'd0, cfg_views} - 64'd1) * (({48'd0, cfg_dh} * {44'd0, cfg_dpitch} * 64'd3) >> 1)
+                                           + (({48'd0, cfg_dh} + {49'd0, cfg_dh[15:1]} - 64'd1) * {44'd0, cfg_dpitch})
+                                           + {48'd0, cfg_dw};
+                                dst_end64  = {{(64-PA_W){1'b0}}, cfg_dst_ddr_pa} + dst_span64;
                                 cal_off_fault = eff_calib_line256[160]
                                              || (eye_end64 > {{(64-PA_W-1){1'b0}}, cfg_addr_limit_pa})
-                                             || (cfg_wr_ddr && (64'(cfg_dst_ddr_pa) < eye_end64) && (eye_base64 < dst_end64));
+                                             || (cfg_wr_ddr && ({{(64-PA_W){1'b0}}, cfg_dst_ddr_pa} < eye_end64) && (eye_base64 < dst_end64));
                             end
                             if (cal_off_fault) begin
                                 ext_model_fault <= 1'b1;

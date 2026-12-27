@@ -1131,7 +1131,7 @@ module tb_opennpu_asic_subsystem;
                 for (mx_n = 0; mx_n < 16; mx_n = mx_n + 1) begin
                     u_n   = node_lut[mx_n];
                     v_n   = node_lut[my_n];
-                    m_off = 18'h0A010 + ((my_n * 16 + mx_n) * 8);
+                    m_off = 40976 + ((my_n * 16 + mx_n) * 8); // 0x0A010 (16B-unaligned!)
                     {sim_ddr_stim[m_off + 3], sim_ddr_stim[m_off + 2], sim_ddr_stim[m_off + 1], sim_ddr_stim[m_off + 0]} = u_n;
                     {sim_ddr_stim[m_off + 7], sim_ddr_stim[m_off + 6], sim_ddr_stim[m_off + 5], sim_ddr_stim[m_off + 4]} = v_n;
                 end

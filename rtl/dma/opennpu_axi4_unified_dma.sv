@@ -456,10 +456,10 @@ module opennpu_axi4_unified_dma #(
                         state             <= UD_PANO_RUN;
                     end else if (|core0_fetch_arvalid) begin : latch_c0_fetch
                         reg [31:0] sel_a;
-                        sel_a         = core0_fetch_araddr[{3'd0, cf_sel_port} * 32 +: 32];
+                        sel_a         = core0_fetch_araddr[{cf_sel_port, 5'd0} +: 32];
                         cf_port_q     <= cf_sel_port;
                         cf_addr_q     <= sel_a;
-                        cf_rem_q      <= core0_fetch_arlen[{3'd0, cf_sel_port} * 8 +: 8];
+                        cf_rem_q      <= core0_fetch_arlen[{cf_sel_port, 3'd0} +: 8];
                         cf_rsp_v_q    <= 1'b0;
                         m_axi_arvalid <= 1'b1;
                         m_axi_araddr  <= (AXI_DATA_W >= 256)
