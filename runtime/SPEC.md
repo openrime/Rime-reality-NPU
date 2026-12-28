@@ -1,7 +1,7 @@
 ---
 id: rrnpu-runtime-architecture
 type: architecture-design
-title: RR-NPU Pure Apache-2.0 C11/C++17 Firmware, Zero-Syscall HAL & Runtime Architecture
+title: RR-NPU Pure Apache-2.0 C11/C++17 Scheduler Model, HAL & Runtime Architecture
 status: active
 parent: rrnpu-root
 depends-on: [rrnpu-rtl-architecture]
@@ -11,11 +11,11 @@ covers: [runtime/Makefile]
 tags: [runtime, c11, cpp17, rv32imc, sqcq-doorbell, apache-2.0]
 ---
 
-# RR-NPU Pure Apache-2.0 C11/C++17 Firmware, Zero-Syscall HAL & Runtime Architecture
+# RR-NPU Pure Apache-2.0 C11/C++17 Scheduler Model, HAL & Runtime Architecture
 
 ## Responsibility
 
-Governs the **100% pure `Apache-2.0` C11/C++17 on-chip firmware and host user-space runtime stack** (`runtime/`). Provides the shared binary wire contract between host and on-chip RV32IMC scheduler (`runtime/firmware/`), lock-free user-mode SQ/CQ doorbell & pluggable physical memory allocator (`runtime/hal/`), single-stage and multi-stage chain/resident execution runners (`runtime/runner/`), and the standalone/upstream-compatible GGML v3 W4-g32 backend (`runtime/llama_backend/`).
+Governs the **100% pure `Apache-2.0` C11/C++17 scheduler ABI/reference model and host user-space runtime stack** (`runtime/`). Provides the shared binary SQE/CQE/GraphPlan wire contract and host C11 behavioral scheduling model (`runtime/firmware/` — distinct from the active on-chip RTL `UC_*` FSM, as bare-metal ITCM C-firmware boot/execution is not yet wired in RTL), user-mode SQ/CQ ring helpers (`mock_mode = 1` active loopback; `mock_mode = 0` shared-memory MMIO doorbell targeting an unwired SoC ring-DMA bridge) & pluggable physical memory allocator (`runtime/hal/`), single-stage and multi-stage chain/resident execution runners (`runtime/runner/`), and the standalone/upstream-compatible GGML v3 W4-g32 backend (`runtime/llama_backend/`).
 
 ## Boundaries
 

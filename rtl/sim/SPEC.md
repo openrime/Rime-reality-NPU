@@ -17,7 +17,7 @@ tags: [rtl, verilator, simulation, testbench, smoke]
 Provides the dual-scope cycle-accurate Verilator verification harnesses, build rules, and smoke runners under `rtl/sim/`:
 
 - `tb_opennpu_top.sv` (`opennpu_sim`): Single-cluster 256-PE 0-ULP OpenNPU Wire-ABI (`0x4E315047`) golden core testbench supporting full binary stage capture (`opennpu verify --rtl`), Segment MMU RO-fault guard tests (`smoke_ro_guard`), and high-DDR stitch tests (`smoke_high_ddr_stitch`).
-- `tb_opennpu_asic_subsystem.sv` (`opennpu_asic_sim`): Full `2x1024` MAC (`rrnpu_subsystem_top` / `opennpu_subsystem_top`) autonomous ASIC subsystem testbench exercising 6 MB Zero-TDP SRAM, 1-to-2 Multicast Crossbar, `TP=2` L2 atomic All-Reduce, `OP18` 2D GridSample, `OP19` 3x3 Unfold, `OP22` Panoramic Projection (`NV12` -> phase-aligned `RGB8` -> L2 + `NV12` DDR + CRC-32), RV32IMC scheduler uC, zero-syscall SQ/CQ Doorbell + ISP trigger, and `PD_CORE1` power-gating handshakes.
+- `tb_opennpu_asic_subsystem.sv` (`opennpu_asic_sim`): Full `2x1024` MAC (`rrnpu_subsystem_top` / `opennpu_subsystem_top`) autonomous ASIC subsystem testbench exercising 6 MB Zero-TDP SRAM, 1-to-2 Multicast Crossbar, `TP=2` L2 atomic All-Reduce, `OP18` 2D GridSample, `OP19` 3x3 Unfold, `OP22` Panoramic Projection (`NV12` -> phase-aligned `RGB8` -> L2 + `NV12` DDR + CRC-32), the `UC_*` hardware autonomous sequencer (`opennpu_rv32imc_sched_uc`), direct streaming `umq_sqe_*`/`umq_cqe_*` + `isp_frame_trig` dual-priority submission, and `PD_CORE1` power-gating handshakes.
 - `opennpu_smoke.py` & `rtl/sim/Makefile`: Automated Verilator (`>= 5.026` `--timing`) lint, parallel C++ build (`JOBS`), and golden fixture smoke execution.
 
 ## Boundaries
